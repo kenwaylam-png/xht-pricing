@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#135345"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RSeKpVznz0H73PXqQC9LoILVDJ2AlmnikvJWae8pbWE='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lshF/AZVBMv/6v8lPsRlN+7O8Rv4j4/mAS3INlLyP4k='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
 <title>鑫浩泰采购计价台</title><style>
 :root {
   --rpx: min(calc(100vw / 750), .58px);
@@ -351,6 +351,20 @@ dialog.sheet-zoom{padding:0;width:min(96vw,1120px);max-width:96vw;max-height:94v
 .sheet-controls button{margin:0;width:auto;font-size:14px}
 .sheet-viewport{max-height:calc(94vh - 68px);max-height:calc(94dvh - 68px);overflow:auto;overscroll-behavior:contain;padding:0 10px}
 .sheet-viewport img{display:block;width:100%;min-width:950px;max-width:none;height:auto}
+.screen .photo-result,.screen .photo-fields,.screen .trial{scroll-margin-top:calc(var(--nav-height) + 12px)}
+.screen .photo-result .bill-actions button[size=mini]{padding:0 .52em;font-size:clamp(12px,3.5vw,15px)}
+.screen .photo-result .bill-actions .save-photo{background:#e0f0e9;color:#145446}
+.screen .photo-result .bill-actions button:disabled{opacity:.45}
+.photo-result .muted,.photo-result .trial-note,.saved-photo{margin-top:8px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.saved-photo{color:#126250}
+.screen[data-page=home] .home-tools .history-launch{width:auto;padding:0 12px;gap:7px;border-radius:22px;font-size:14px}
+@media(max-width:360px){.screen[data-page=home] .home-tools .history-launch{padding:0 8px}.screen[data-page=home] .home-tools .bars{display:none}}
+.screen[data-page=review] .rate-card{padding:12px 14px}
+.rate-tools{display:flex;align-items:center;gap:10px}
+.rate-tools .picker{flex:1;min-width:0;font-weight:600;font-size:14px;color:#115544;background:#e5f2eb;padding:11px 10px;border-radius:7px;overflow-wrap:anywhere}
+.rate-tools button[size=mini]{flex-shrink:0;margin:0;padding:0 .85em}
+.rate-inputs input{flex:1;width:0;min-width:0;padding:0 7px}
+.rate-inputs input::placeholder{color:#5b766b}
 </style></head>
 <body><div id="app"><header class="topbar"><button class="back" aria-label="返回" hidden></button><span class="navtitle">鑫浩泰采购计价台</span></header>
 <main class="screen"><noscript>请在浏览器中启用 JavaScript 使用计价功能。</noscript></main></div>
@@ -1674,7 +1688,7 @@ function save(result, source, demo, report) {
   const number = String(result.number || '').trim();
   const title = /^[A-Za-z0-9年月日第号单据._/-]{1,48}$/.test(number) && /[0-9]/.test(number)
     ? number : '未编号试算';
-  const snapshot = {title, demo, source:report && report.source || (source === 'header' ? '表头行情' : '明细行情'),
+  const snapshot = {title:report?.photo?report.title:title, demo, source:report && report.source || (source === 'header' ? '表头行情' : '明细行情'),
     pay:result.pay, unit:result.unit, weight:result.weight};
   if (report) snapshot.report = report;
   const rows = list();
@@ -3539,6 +3553,67 @@ const number = str => {
   return /^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(value)
     ? value.replace(/,/g,'').replace(/^([+-]?)\./,'$10.') : '';
 };
+// 括号表示会计负数。只用于金额栏，不改变品位、系数和计价方式的识别。
+function amount(text) {
+  const m=/^\(([^()]+)\)$/.exec(text);
+  if(!m)return number(text);
+  const n=number(m[1]);
+  return n && !/^[+-]/.test(n) ? (Number(n)===0?n:'-'+n) : '';
+}
+function dateText(text) {
+  const parts=/^(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?$/.exec(text);
+  if(!parts)return false;
+  const [,year,month,day]=parts.map(Number);
+  return year>=1900 && month>=1 && month<=12 && day>=1 && day<=new Date(Date.UTC(year,month,0)).getUTCDate();
+}
+// 这些字段仅用于还原结算单版式。从明确表头取同列内容；候选冲突、低置信度
+// 或缺少锚点时不返回，避免把其它列、签字或上一行的金额带入展示。
+function displayFields({boxes,weight,ordinate,leftDrift,xLeft,rowStep,pitch,height}) {
+  const fields={};
+  const one=list=>list.length===1 && list[0].score>=.85 ? list[0] : null;
+  const driftX=(heading,b)=>heading.x+leftDrift*(b.v-heading.v);
+  const series=/^(?:[铜金银钯锡镍]价?:?\d+(?:,\d{3})*(?:\.\d+)?%?[、,;]?){2,6}$/;
+  if(weight && weight.score>=.85){
+    const y=ordinate(weight);
+    const header=name=>one(boxes.filter(b=>b.text===name && Math.abs(b.v-y)<rowStep*.35));
+    const values=boxes.filter(b=>b.v>y+rowStep*.45 && b.v<y+rowStep*1.65 && b.v<-rowStep*1.26);
+    const customer=header('客户'),purchase=header('购入日期'),fix=header('定价日期'),quote=header('定价价格');
+    const valueAt=h=>one(values.filter(b=>Math.abs(b.x-driftX(h,b))<pitch*.43));
+    if(customer && customer.x<weight.x-pitch){
+      const b=valueAt(customer);
+      if(b && /^[A-Za-z一-龥·()_-]{2,32}$/.test(b.text) && /[一-龥]/.test(b.text))fields.A3=b.display;
+    }
+    for(const [key,h] of [['E3',purchase],['F3',fix]]){
+      if(!h || h.x<=weight.x+pitch || (fix && purchase && fix.x<=purchase.x))continue;
+      const b=valueAt(h);
+      if(b && dateText(b.text))fields[key]=b.display;
+    }
+    if(quote && fix && quote.x>fix.x+pitch){
+      const parts=values.filter(b=>b.x>driftX(fix,b)+pitch*.55 && Math.abs(b.x-driftX(quote,b))<pitch*1.9)
+        .sort((a,b)=>Math.abs(a.v-b.v)>rowStep*.26?a.v-b.v:a.x-b.x);
+      if(parts.every(b=>b.score>=.85) && series.test(parts.map(b=>b.text).join(''))){
+        fields.G3=parts.map(b=>b.display).join('');
+      }
+    }
+  }
+  if(!height)return fields;
+  const lower=boxes.filter(b=>b.v>height+rowStep*.45 && b.v<height+rowStep*5);
+  const heading=re=>one(lower.filter(b=>re.test(b.text) && Math.abs(b.x-xLeft-leftDrift*b.v)<pitch*.65));
+  const lab=heading(/^(?:化验室数据|化验数据)$/),mean=heading(/^平均值$/);
+  for(const [key,h] of [['B13',lab],['B14',mean]]){
+    if(!h || (lab && mean && mean.v<=lab.v))continue;
+    const radius=Math.min((key==='B13' ? .7 : .4)*rowStep,lab&&mean?(mean.v-lab.v)*.5:Infinity);
+    const lines=lower.filter(b=>Math.abs(b.v-h.v)<radius && b.x>driftX(h,b)+pitch*.65).sort((a,b)=>a.v-b.v);
+    if(!lines.length || (key==='B14' && lines.length!==1))continue;
+    if(lines.every((b,i)=>b.score>=.85 && (!i||b.v-lines[i-1].v>b.h*.4) &&
+      series.test(key==='B13'?b.text.replace(/^(?:\d+[.、]?)?[A-Za-z一-龥]{0,20}化验室:?/,''):b.text))){
+      fields[key]=lines.map(b=>b.display).join('\n');
+    }
+  }
+  const signed=heading(/^结算(?:日期)?:/);
+  if(signed && mean && signed.v>mean.v+rowStep*.4 && dateText(signed.text.split(':')[1]))fields.A15=signed.display;
+  return fields;
+}
 function median(list) {
   const sorted = list.slice().sort((a,b)=>a-b);
   const i = Math.floor(sorted.length/2);
@@ -3557,11 +3632,12 @@ function normalize(input) {
   const result=[];
   for(const b of input) {
     if(!b || ![b.x,b.y,b.w,b.h].every(Number.isFinite) || b.w<=0 || b.h<=0)continue;
-    const lines=clean(b.text).split(/\r?\n/);
-    lines.forEach((raw,i)=>{
+    const lines=String(b.text??'').trim().split(/\r?\n/);
+    lines.forEach((source,i)=>{
+      const raw=clean(source);
       const text=raw.replace(/\s/g,'');
       if(!text)return;
-      result.push({text,raw,x:b.x+b.w/2,y:b.y+(i+.5)*b.h/lines.length,w:b.w,h:b.h/lines.length,
+      result.push({text,raw,display:source.trim(),x:b.x+b.w/2,y:b.y+(i+.5)*b.h/lines.length,w:b.w,h:b.h/lines.length,
         score:b.score==null?1:Number(b.score)});
     });
   }
@@ -3750,27 +3826,34 @@ function extract(input) {
   match('discount',/银(?:价)?[*xX×]?([\d.]+)%/g);
   match('copper',/铜-([\d.,]+)(?=金|元|$)/g);
   if(/锡计铜|锡并入铜/.test(top))cells.combined=true;
-  function after(key,anchor,maxDistance){
+  function after(key,anchor,maxDistance,minX=-Infinity){
     if(!anchor)return;
     const candidates=boxes.filter(b=>Math.abs(ordinate(anchor)-b.v)<rowStep*.38 &&
-      b.x>anchor.x+anchor.w*.45&&b.x<anchor.x+pitch*maxDistance&&b.score>=.5&&/^[+\-.,\d¥￥\s]+$/.test(b.raw))
+      b.x>Math.max(minX,anchor.x+anchor.w*.45)&&b.x<anchor.x+pitch*maxDistance&&b.score>=.5&&/^[()+\-.,\d¥￥\s]+$/.test(b.raw))
       .sort((a,b)=>a.x-b.x);
     const inline=boxes.find(b=>b.text.startsWith(anchor.text)&&Math.abs(ordinate(anchor)-b.v)<rowStep*.38);
-    const value=inline && number(inline.text.slice(anchor.text.length).replace(/^:/,''));
+    const value=inline && amount(inline.text.slice(anchor.text.length).replace(/^:/,''));
     if(value)put(key,value);
-    else if(candidates.length===1)put(key,number(candidates[0].text));
-    else if(candidates.length===2 && /^[+-]$/.test(candidates[0].text))put(key,number(candidates[0].text+candidates[1].text));
-    else if(candidates.length>1)uncertain.add(key);
+    else if(candidates.length){
+      // 识别器可能把括号或负号单独切框。禁止把相邻的两个金额拼成一个数。
+      const joined=candidates.map(b=>b.text).join('');
+      const parsed=candidates.filter(b=>/\d/.test(b.text)).length===1 && amount(joined);
+      if(parsed)put(key,parsed);
+      else uncertain.add(key);
+    }
   }
   after('D12',lab,1.55);
-  after('H12',payable,1.6);
+  // 应付金额标题所在的 G 列比品位列宽得多，H 列中心可在两个列距以外。
+  after('H12',payable,2.85);
   for(const b of boxes.filter(b=>b.v>rowStep*4.5&&b.score>=.55)) {
     match('D12',/(?:化验费|检测费):?([+-]?[\d.,]+)(?=结算|应付|$)/g,b.text);
     match('H12',/应付(?:金额|款):?([+-]?[\d.,]+)$/g,b.text);
   }
-  const fees=boxes.filter(b=>/^(费用|运杂费|每吨费用|补贴)$/.test(b.text) && isBody(b) && b.v>rowStep*4.5);
-  if(fees.length===1)after('F11',fees[0],8);
+  const fees=anchors(boxes.filter(b=>isBody(b)&&b.v>rowStep*4.5),
+    /^(?:费用|运杂费|每吨费用|补贴)(?:\(元\/吨\))?(?=[:(¥+\-\d]|$)/g);
+  if(fees.length===1)after('F11',fees[0],10,column(3,fees[0].v)+pitch*.35);
   else if(fees.length>1)uncertain.add('每吨费用');
+  Object.assign(cells,displayFields({boxes,weight,ordinate,leftDrift,xLeft,rowStep,pitch,height}));
   const warning=uncertain.size?'请核对模糊或合并的字段（'+[...uncertain].join('、')+'）。不确定的金额请对照原图填写。':'';
   return {cells,warning};
 }
@@ -3780,7 +3863,7 @@ module.exports={extract};
 "assay-price":function(module,exports,require){
 "use strict";
 // A grade report has neither an agreed sale price nor settlement weight.
-// Build a transient one-tonne sheet, never an order or a history entry.
+// Build a transient one-tonne sheet. Only an explicit save persists a snapshot.
 const engine=require("./engine"),bill=require("./bill");
 const grades=[
   ["Cu","铜 %"],["Au","金 g/t"],["Ag","银 g/t"],["Pd","钯 g/t"],
@@ -3791,7 +3874,7 @@ const defaults={cuRate:"87",auRate:"93.5",agRate:"87",pdRate:"87",snRate:"100",a
 const modes=["历史系数 · 锡单独补价","按品位分档 · 使用本机规则"];
 const valid=v=>/^\d+(?:\.\d{1,6})?$/.test(v);
 function price(sample,prices,mode,profile={}){
-  const settings=mode?{...profile.settings}:{};
+  const settings={...(mode?profile.settings:{}),...profile.rates};
   const rules=mode?{...profile.rules}:{copper:0,tin:1,palladium:2,silver:2};
   // Whole-order charges and prepayments never belong to the per-tonne test.
   for(const o of [settings,rules]){
@@ -3835,11 +3918,20 @@ function price(sample,prices,mode,profile={}){
   });
   messages.push(...data.review);
   return {unit:engine.fmt(detail.unit),warning:warnings(),copper:data.copper,lines,
+    amount:engine.fmt(detail.unit),silverRate:data.silverRate,
+    report:require("./report").create(rec,"detail",mode?profile.name||modes[1]:modes[0],engine.fmt,false,sheet),
     statement:require("./settlement").createDoc(rec,"detail",sheet,options,rules,sample),
     silver:prices.agPrice+" × "+data.silverRate+"% → "+engine.n(detail.lines[2].price)+" 元/克",
     tin:sample.Sn?data.tinMode:"未报"};
 }
-module.exports={price,grades,priceFields,modes};
+function draft(sample,prices){
+  const fields={B3:sample.id,C3:"1",C6:prices.cuPrice,C7:prices.auPrice,C9:prices.pdPrice};
+  // The silver input is the gross quote, not the discounted line price.
+  if(prices.agPrice)fields.G3="银"+prices.agPrice;
+  for(const [i,key] of ["Cu","Au","Ag","Pd","Sn"].entries())fields["B"+(6+i)]=sample[key];
+  return require("./settlement").draft(fields);
+}
+module.exports={price,grades,priceFields,modes,draft,defaults};
 
 },
 "photo-page":function(module,exports,require){
@@ -3847,6 +3939,8 @@ module.exports={price,grades,priceFields,modes};
 const pricing=require("./assay-price");
 const board=require("./price-board");
 const feed=require("./quote-feed");
+const {previewBill,billProfile}=require("./photo-result");
+const ratePicker=require("./photo-rates");
 function album(){
   if(this.data.busy)return;
   this.setData({busy:true,error:""});
@@ -3863,10 +3957,38 @@ function album(){
 function recalc(page,patch={}){
   const {prices,priceMode,samples}=Object.assign({},page.data,patch);
   const results=samples.map(sample=>{
-    try{return pricing.price(sample,prices,priceMode,page.home.active?{settings:page.home.active.settings,rules:page.home.rules}:{});}
-    catch(error){return {warning:error.message||"请检查品位、方案和价格。"};}
+    let result;
+    try{result=pricing.price(sample,prices,priceMode,{settings:page.home.active?.settings,rules:page.home.rules,name:page.home.active?.name,rates:ratePicker.selection(page)});}
+    catch(error){result={warning:error.message||"请检查品位、方案和价格。"};}
+    if(!result.statement)result.draft=pricing.draft(sample,prices);
+    return result;
   });
-  page.setData({...patch,results});
+  page.setData({...patch,results,missingPrices:pricing.priceFields.some(f=>!prices[f.key])});
+}
+async function loadQuotes(page,auto){
+  const req=page.priceRequest={edited:new Set()};
+  const {month,day}=board.period(),items=board.instruments(month);
+  page.setData({quoteBusy:true});
+  let live={};
+  try{({live}=await feed.read(month,items));}catch{}
+  if(page.task.closed||page.priceRequest!==req)return;
+  const prices={...page.data.prices},missing=[],used=[];
+  for(const {key,name,code} of items){
+    if(req.edited.has(key)||(auto&&prices[key]!==""&&prices[key]!=null))continue;
+    const quote=live[key];
+    if(!quote?.usable||!feed.fresh(quote)||board.period().day!==day){
+      if(!prices[key])missing.push(name);
+      continue;
+    }
+    prices[key]=key==="agPrice"?board.convertSilver(quote.price,false):quote.price;
+    used.push(code);
+  }
+  page.priceRequest=null;
+  let priceSource=page.data.priceSource;
+  if(used.length)priceSource=day+" 参考价 · "+used.join(" / ")+(used.length<items.length&&!missing.length?" · 其余沿用输入":"");
+  else if(!missing.length&&!auto)wx.showToast({title:"暂无当日有效报价，已保留原输入。"});
+  if(missing.length)priceSource=(used.length?priceSource+" · ":"")+"暂无当日有效价，请补填"+missing.join("、");
+  recalc(page,{prices,priceSource,quoteBusy:false});
 }
 function previous(page){
   const home=page.home,ws=home.sheets?.[home.data.sheetIndex||0];
@@ -3880,14 +4002,16 @@ function startAssay(page,samples,problems=[],retryIds=[]){
   const patch={loading:false,invalid:false,assayPhoto:true,samples,problems,retryIds,retryText:retryIds.join("、"),progress:"",percent:null,
     picture:"",hint:"共 "+samples.length+" 个样品，逐行试算。请点开原图核对样号和小数点。"};
   if(page.data.assayPhoto)return recalc(page,patch);
+  ratePicker.prepare(page,true);
   const prices={};
-  for(const f of pricing.priceFields)prices[f.key]=page.home.active?.settings?.[f.key]||"";
+  for(const f of pricing.priceFields)prices[f.key]=String(page.home.active?.settings?.[f.key]??"");
   const any=Object.values(prices).some(Boolean);
   page.previousPrices=previous(page);
   recalc(page,{...patch,prices,priceMode:0,
     fromSheet:!!page.previousPrices,priceSource:any?"已带入方案手填价，请核对":"请选择报价或手动填写",
     gradeFields:pricing.grades,priceFields:pricing.priceFields,priceModes:pricing.modes,
     scheme:page.home.data.scheme});
+  if(page.data.missingPrices)loadQuotes(page,true);
 }
 function recover(page,message,problems=[]){
   page.setData({loading:false,invalid:true,hint:message,progress:"",percent:null,problems});
@@ -3920,6 +4044,8 @@ async function readImages(file,retry){
           const hint="已提取计价单，请核对重量、正负号及锡计价方式。"+(entry.bill.warning||"");
           this.setData({loading:false,invalid:false,retryIds:[],progress:"",percent:null,cells,
             mode:cells.combined?(cells.C10&&cells.E10?3:1):0,hint});
+          ratePicker.prepare(this,false);
+          previewBill(this);
           return;
         }
         missing.push(id);
@@ -3936,7 +4062,15 @@ async function readImages(file,retry){
 function install(page){
   if(["assay","home"].includes(page.route))page.album=album;
   if(page.route!=="review")return;
+  ratePicker.controls(page,p=>p.data.assayPhoto?recalc(p):previewBill(p));
   const onLoad=page.onLoad,confirm=page.confirm;
+  for(const action of ["edit","changeMode"]){
+    const update=page[action];
+    page[action]=function(e){
+      update.call(this,e);
+      if(this.data.photo&&!this.data.assayPhoto)previewBill(this);
+    };
+  }
   page.onLoad=function(...args){
     const parent=getCurrentPages().slice(-2)[0],file=parent?.pendingBill;
     if(file?.kind!=="image")return onLoad.apply(this,args);
@@ -3949,7 +4083,16 @@ function install(page){
     if(viaAssay && this.data.reviewed && !this.saving){
       this.afterConfirm=()=>history.go(-2);
     }
-    return confirm.call(this);
+    if(!this.data.photo||!this.data.reviewed)return confirm.call(this);
+    // Carry the chosen coefficients to the home calculation only after the
+    // user confirms the photo. Never overwrite the named scheme on disk.
+    const prior=this.home.active;
+    try{
+      this.home.active=billProfile(this);
+      confirm.call(this);
+      if(this.saving)this.home.setData({scheme:this.home.active.name});
+    }catch(e){this.setData({error:e.message});}
+    finally{if(!this.saving)this.home.active=prior;}
   };
   page.previewSample=function(e){
     const index=Number(e.currentTarget.dataset.idx);
@@ -3970,6 +4113,8 @@ function install(page){
     if(this.data.loading||this.data.assayPhoto||!this.data.retryIds?.length)return;
     this.task={};
     this.setData({retryIds:[],invalid:false,manualPricing:true,problems:[],hint:"请对照原图填写一张计价单，核对重量、正负号和锡计价方式。"});
+    ratePicker.prepare(this,false);
+    previewBill(this);
   };
   page.manualSample=function(){
     if(this.data.loading||!this.data.photo)return;
@@ -3985,35 +4130,155 @@ function install(page){
     recalc(this,{samples});
   };
   page.setPhotoPrice=function(e){
-    this.priceRequest=null;
-    recalc(this,{prices:{...this.data.prices,[e.currentTarget.dataset.key]:e.detail.value.trim()},priceSource:"手填或修改后的价格",quoteBusy:false});
+    const key=e.currentTarget.dataset.key;
+    this.priceRequest?.edited.add(key);
+    recalc(this,{prices:{...this.data.prices,[key]:e.detail.value.trim()},priceSource:"手填或修改后的价格"});
   };
-  page.selectTrial=function(e){recalc(this,{priceMode:Number(e.detail.value)});};
+  page.selectTrial=function(e){
+    const priceMode=Number(e.detail.value),rateNames=this.data.rateNames.slice();
+    rateNames[0]=priceMode?"沿用本机分档系数":"历史测试系数";
+    this.setData({rateNames,priceMode});
+    this.resetRates();
+  };
   page.selectPrevious=function(){
     this.priceRequest=null;
     recalc(this,{prices:{...this.previousPrices},priceSource:"当前计价单原价 · 请核对折前银价",quoteBusy:false});
   };
-  page.today=async function(){
-    const req=this.priceRequest={};
-    const {month,day}=board.period(),items=board.instruments(month);
-    this.setData({quoteBusy:true});
-    const {live}=await feed.read(month,items);
-    if(this.task.closed||this.priceRequest!==req)return;
-    const prices={},missing=[];
-    for(const {key,name} of items){
-      const q=live[key];
-      if(!q||!feed.fresh(q)){missing.push(name);prices[key]="";continue;}
-      prices[key]=key==="agPrice"?board.convertSilver(q.price,false):q.price;
-    }
-    if(missing.length===items.length){
-      this.setData({quoteBusy:false});
-      wx.showToast({title:"暂无当日有效报价，已保留原输入。"});return;
-    }
-    const priceSource=day+" 参考价"+(missing.length?" · 待填 "+missing.join("、"):" · 银已换算为元/克");
-    recalc(this,{prices,priceSource,quoteBusy:false});
-  };
+  page.today=function(){return loadQuotes(this,false);};
 }
 module.exports={install};
+
+},
+"photo-result":function(module,exports,require){
+"use strict";
+const bill=require("./bill");
+const engine=require("./engine");
+const reports=require("./report");
+const settlement=require("./settlement");
+const ratePicker=require("./photo-rates");
+
+// The preview and the optional transfer to the homepage use the same inputs.
+// A bill photo carries its own prices and weight, never the assay trial defaults.
+function billSheet(cells,mode){
+  if(mode===1&&(cells.C10||cells.E10))throw Error("如需并铜并补价，请选择对应方式，否则清空锡补价和锡系数。");
+  if((mode===3||mode===0&&Number(cells.B10)>0)&&(!cells.C10||!cells.E10))throw Error("请填写锡补价与系数，或调整锡计价方式。");
+  const sheet=bill.build({...cells,noTin:mode===2},mode===1||mode===3);
+  const out=sheet.cells;
+  for(const key of ["A3","E3","F3","A15"])if(cells[key])out[key]=cells[key];
+  if(cells.G3){
+    const silver=out.G3||"";
+    out.G3=cells.G3.replace(/银(?:价)?[:：]?\s*[\d.,]+/,silver);
+    if(silver&&!out.G3.includes("银"))out.G3+=silver;
+  }
+  if(cells.B13){out.A13="化验室数据";out.B13=cells.B13;}
+  if(cells.B14){out.A14="平均值";out.B14=cells.B14;}
+  return sheet;
+}
+function billProfile(page){
+  const active=page.home.active;
+  const rates=ratePicker.selection(page);
+  return Object.keys(rates).length?{name:page.data.rateLabel,settings:{...active.settings,...rates}}:active;
+}
+function previewBill(page){
+  const {cells,mode}=page.data;
+  const {rules}=page.home;
+  try{
+    const active=billProfile(page);
+    const sheet=billSheet(cells,mode);
+    const rec=engine.calculate(sheet,active.settings,rules);
+    if(rec.data.pendingPd)throw Error("请核对钯加工费，实际为零请填 0。");
+    const statement=settlement.createDoc(rec,"detail",sheet,active.settings,rules);
+    const report=reports.create(rec,"detail",active.name,engine.fmt,false,sheet);
+    const warning=rec.data.review.slice();
+    if(cells.H12 && Math.abs(Number(cells.H12)-Number(report.pay))>=.5)warning.push("应付与图片不一致，请核对原图、费用及计算逻辑。");
+    page.setData({results:[{statement,report,silverRate:rec.data.silverRate,amount:engine.fmt(rec.detail.payable,2),warning:warning.join(" ")}]});
+  }catch(e){
+    page.setData({results:[{draft:settlement.draft(cells,mode===1||mode===3),warning:e.message||"请补齐下方计价字段。"}]});
+  }
+}
+// The full document is for the current download only. On explicit save, keep
+// the numeric snapshot and sample number on this device, never the source image.
+function photoReport(page,idx){
+  const result=page.data.results[idx];
+  if(!result?.statement||!result.report)return null;
+  const {statement,report}=result;
+  const assay=page.data.assayPhoto;
+  const sample=page.data.samples?.[idx];
+  const title=assay?(sample.id||"图"+sample.index+" · 样品"+sample.row):report.title;
+  const source=(assay?"化验报告 · 1 吨试算 · "+page.data.priceSource:"图片计价单 · "+report.source)+" · "+page.data.rateLabel;
+  const fields=settlement.snapshotFields(statement,title);
+  if(assay)fields.B13=statement.cells.B13;
+  for(const key of ["E3","F3","A15"]){
+    if(/^(?:结算[：:])?\s*\d{4}[.年/-]\d{1,2}[.月/-]\d{1,2}日?$/.test(statement.cells[key]))fields[key]=statement.cells[key];
+  }
+  return {...report,title,source,photo:true,settlement:fields};
+}
+module.exports={billSheet,billProfile,previewBill,photoReport};
+
+},
+"photo-rates":function(module,exports,require){
+"use strict";
+const schemes=require("./schemes");
+const pricing=require("./assay-price");
+const fields=[
+  ["cuRate","铜回收","E6"],["auRate","金回收","E7"],["agRate","银回收","E8"],
+  ["pdRate","钯回收","E9"],["snRate","锡补价","E10"],["agDiscount","银价折算",""]
+].map(([key,label,ref])=>({key,label,ref}));
+
+// Only rate columns and the gross-silver conversion belong to this picker.
+// Do not bring a saved order's price, grade, fees or tin mode into a photo.
+function rates(input){
+  const values={};
+  for(const {key} of fields){
+    const value=String(input?.[key]??"").trim();
+    if(value!=="")values[key]=value;
+  }
+  return schemes.validate(values);
+}
+function prepare(page,assay){
+  const options=[{name:assay?"历史测试系数":"沿用图片及当前设置",values:{}}];
+  const add=(name,settings)=>{
+    const values=rates(settings);
+    if(Object.keys(values).length)options.push({name,values});
+  };
+  if(!assay)add("历史测试系数",pricing.defaults);
+  else add("当前设置 · "+(page.home.active?.name||"本机"),page.home.active?.settings);
+  for(const value of ["80","81","82"])add("银价折算 "+value+"%",{agDiscount:value});
+  let rateWarning="";
+  for(const [prefix,read] of [["置顶",()=>require("./pricing-options").read().items],["方案",()=>schemes.list()]]){
+    try{for(const item of read())add(prefix+" · "+item.name,item.settings);}
+    catch{rateWarning="部分本机方案无法读取，可直接修改系数。";}
+  }
+  page.rateOptions=options;
+  page.setData({rateFields:fields,rateNames:options.map(o=>o.name),rateIndex:0,
+    rateEdit:{},rateOpen:false,rateWarning,rateLabel:options[0].name});
+}
+function selection(page){
+  const choice=page.rateOptions?.[page.data.rateIndex];
+  const edits=rates(page.data.rateEdit);
+  return {...choice?.values,...edits};
+}
+function controls(page,refresh){
+  function update(patch){
+    page.setData({...patch,reviewed:false,error:""});
+    const {rateIndex,rateNames,rateEdit}=page.data;
+    const suffix=Object.values(rateEdit).some(v=>v.trim()!=="")?" · 已调整":"";
+    page.setData({rateLabel:rateNames[rateIndex]+suffix});
+    refresh(page);
+  }
+  page.pickRate=function(e){
+    const rateIndex=Number(e.detail.value);
+    if(!this.rateOptions[rateIndex])return;
+    update({rateIndex,rateEdit:{}});
+  };
+  page.toggleRate=function(){this.setData({rateOpen:!this.data.rateOpen});};
+  page.editRate=function(e){
+    const key=e.currentTarget.dataset.key;
+    if(fields.some(f=>f.key===key))update({rateEdit:{...this.data.rateEdit,[key]:e.detail.value.trim()}});
+  };
+  page.resetRates=function(){update({rateEdit:{},rateIndex:0});};
+}
+module.exports={prepare,selection,controls};
 
 },
 "settlement":function(module,exports,require){
@@ -4156,7 +4421,16 @@ function fromSnapshot(report){
   });
   return documentFor(fields);
 }
-module.exports={createDoc,fromSnapshot,snapshotFields};
+// An incomplete photo can still be checked against the grid. Never show
+// a payable, a zero fee or a computed rate for an unpriced draft.
+function draft(cells,combined=false){
+  const fields={A1:"结算单（待补全）",A6:combined?"铜+锡":"铜"};
+  for(const [ref,value] of Object.entries(cells)){
+    if(/^(?:[A-G]3|[B-E](?:[6-9]|10)|F11|D12|B1[34]|A15)$/.test(ref)&&has(value))fields[ref]=value;
+  }
+  return documentFor(fields);
+}
+module.exports={createDoc,fromSnapshot,snapshotFields,draft};
 
 },
 "settlement-view":function(module,exports,require){
@@ -5730,9 +6004,7 @@ Page({
       if(!sheets){
         if(!this.data.reviewed)throw Error("请先核对单据并勾选确认。");
         const {cells,mode}=this.data;
-        if(mode===1&&(cells.C10||cells.E10))throw Error("如需并铜并补价，请选择对应方式，否则清空锡补价和锡系数。");
-        if((mode===3||mode===0&&Number(cells.B10)>0)&&(!cells.C10||!cells.E10))throw Error("请填写锡补价与系数，或调整锡计价方式。");
-        sheets=[bill.build(Object.assign({},cells,{noTin:mode===2}),mode===1||mode===3)];
+        sheets=[require("./photo-result").billSheet(cells,mode)];
         engine.calculate(sheets[0],this.home.active.settings,this.home.rules);
       }
       this.home.acceptSheets(sheets,this.file.name);
@@ -5809,7 +6081,8 @@ const str=v=>v==null?"":String(v),each=(a,fn)=>Array.isArray(a)?a.map(fn):[];
 return h("fragment",{},page,[h("page-meta",{"page-style":(get(page.data,"drawerMounted")?"overflow:hidden":"")},page,[]),
 h("view",{"class":"page "+str((get(page.data,"drawerOpen")?"history-blurred":""))+"","aria-hidden":get(page.data,"drawerMounted")},page,[h("view",{"class":"tools home-tools"},page,[h("button",{"class":"history-launch","size":"mini","bindtap":"openHistory","aria-label":"历史计价记录"},page,[h("view",{"class":"bars"},page,[h("view",{},page,[]),
 h("view",{},page,[]),
-h("view",{},page,[])])]),
+h("view",{},page,[])]),
+h("text",{},page,["历史记录"])]),
 h("button",{"size":"mini","bindtap":"openMenu"},page,["快速选用设置"]),
 h("button",{"size":"mini","bindtap":"settings"},page,["计价设置"])]),
 h("button",{"class":"assay-launch","bindtap":"openAssay","aria-label":"化验报告复核"},page,[h("view",{},page,[h("text",{},page,["化验报告复核"]),
@@ -6023,8 +6296,8 @@ h("button",{"class":"primary","bindtap":"album","disabled":get(page.data,"busy")
 h("view",{"class":"card import-card"},page,[h("view",{"class":"title"},page,["四组化验复核"]),
 h("view",{"class":"muted"},page,["同批、同金属取四组平均。铜偏差超过 3%，其余金属超过 5% 时，标红超限组。"]),
 h("button",{"class":"primary choose","bindtap":"choose","disabled":get(page.data,"busy"),"loading":get(page.data,"busy")},page,[""+str((get(page.data,"result")?"重新选择报告":"从本机选择报告"))+""]),
-h("view",{"class":"images"},page,[h("button",{"size":"mini","data-from":"chat","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["选择表格截图"]),
-h("button",{"size":"mini","data-from":"album","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["相册原图"])]),
+h("view",{"class":"images"},page,[h("button",{"size":"mini","data-from":"chat","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["四组对比截图"]),
+h("button",{"size":"mini","data-from":"album","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["四组对比原图"])]),
 h("view",{"class":"buttons"},page,[(get(page.data,"result") && (!get(page.data,"picture")))?h("button",{"size":"mini","data-append":"yes","bindtap":"choose","disabled":get(page.data,"busy")},page,["补充报告"]):null,
 h("button",{"size":"mini","bindtap":"toggleGuide"},page,[""+str((get(page.data,"guide")?"收起说明":"格式与算法"))+""]),
 get(page.data,"result")?h("button",{"size":"mini","bindtap":"clear","disabled":get(page.data,"busy")},page,["清空"]):null]),
@@ -6068,12 +6341,12 @@ get(v4,"alert")?h("view",{},page,["超限"]):null])]))])),
 "review":(page)=>{
 const get=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
 const str=v=>v==null?"":String(v),each=(a,fn)=>Array.isArray(a)?a.map(fn):[];
-return h("fragment",{},page,[h("view",{"class":"page"},page,[h("view",{"class":"card"},page,[h("view",{"class":"title"},page,[""+str(((get(page.data,"photo") && get(page.data,"loading"))?"正在识别图片":(get(page.data,"assayPhoto")?"核对化验报告":((get(page.data,"photo") && get(page.data,"invalid"))?"核对原图":"核对计价单"))))+""]),
+return h("fragment",{},page,[h("view",{"class":"page"},page,[(((!get(page.data,"photo")) || get(page.data,"loading")) || get(page.data,"invalid"))?h("view",{"class":"card"},page,[h("view",{"class":"title"},page,[""+str(((get(page.data,"photo") && get(page.data,"loading"))?"正在识别图片":(get(page.data,"assayPhoto")?"核对化验报告":((get(page.data,"photo") && get(page.data,"invalid"))?"核对原图":"核对计价单"))))+""]),
 h("view",{},page,[""+str(get(page.data,"fileName"))+""]),
 (get(page.data,"picture") && (!get(page.data,"loading")))?h("image",{"class":"original","src":get(page.data,"picture"),"mode":"aspectFit","bindtap":"preview"},page,[]):null,
 ((get(page.data,"fileName") && (!get(page.data,"assayPhoto"))) && ((!get(page.data,"photo")) || (get(page.data,"picture") && (!get(page.data,"loading")))))?h("button",{"size":"mini","bindtap":"preview"},page,[""+str((get(page.data,"picture")?"放大原图":"查看原文件"))+""]):null,
 ((!get(page.data,"photo")) || (!get(page.data,"loading")))?h("view",{"class":"muted"},page,[""+str((get(page.data,"loading")?"正在本机读取…":get(page.data,"hint")))+""]):null,
-((get(page.data,"scheme") && (!get(page.data,"assayPhoto"))) && ((!get(page.data,"photo")) || (!get(page.data,"invalid"))))?h("view",{},page,["当前方案 · "+str(get(page.data,"scheme"))+""]):null]),
+((get(page.data,"scheme") && (!get(page.data,"assayPhoto"))) && ((!get(page.data,"photo")) || (!get(page.data,"invalid"))))?h("view",{},page,["当前方案 · "+str(get(page.data,"scheme"))+""]):null]):null,
 (get(page.data,"photo") && get(page.data,"loading"))?h("view",{"class":"card photo-status"},page,[h("view",{"role":"status","aria-live":"polite"},page,[""+str(get(page.data,"progress"))+""]),
 (get(page.data,"percent") !== null)?h("view",{"class":"download-row"},page,[h("view",{"class":"download-track","role":"progressbar","aria-label":"识图资源下载进度","aria-valuemin":"0","aria-valuemax":"100","aria-valuenow":get(page.data,"percent")},page,[h("view",{"class":"download-fill","style":"width:"+str((get(page.data,"percent") * 5))+"rpx"},page,[])]),
 h("text",{},page,[""+str(get(page.data,"percent"))+"%"])]):null,
@@ -6085,36 +6358,53 @@ h("view",{"class":"manual-actions"},page,[h("button",{"bindtap":"manualSample"},
 (!get(page.data,"assayPhoto"))?h("button",{"bindtap":"manualBill"},page,["手填计价单"]):null])]):null,
 ((get(get(page.data,"photoIds"),"length") > 1) && (get(get(page.data,"retryIds"),"length") || get(page.data,"manualPricing")))?h("view",{"class":"card photo-originals"},page,[h("text",{},page,["查看原图"]),
 each(get(page.data,"photoIds"),(v2,i2)=>h("button",{"size":"mini","data-idx":v2,"bindtap":"previewSample"},page,["图 "+str(v2)+""]))]):null]:null,
-(get(page.data,"assayPhoto") && (!get(page.data,"loading")))?[get(get(page.data,"samples"),"length")?h("view",{"class":"card trial"},page,[h("view",{"class":"title"},page,["每吨试算"]),
+((get(page.data,"photo") && (!get(page.data,"loading"))) && (!get(page.data,"invalid")))?[h("view",{"class":"card rate-card"},page,[h("view",{"class":"rate-tools"},page,[h("picker",{"range":get(page.data,"rateNames"),"value":get(page.data,"rateIndex"),"bindchange":"pickRate"},page,["选择系数 · "+str(get(page.data,"rateLabel"))+" ▾"]),
+h("button",{"size":"mini","bindtap":"toggleRate"},page,[""+str((get(page.data,"rateOpen")?"收起":"修改系数"))+""])]),
+get(page.data,"rateWarning")?h("view",{"class":"trial-note"},page,[""+str(get(page.data,"rateWarning"))+""]):null,
+get(page.data,"rateOpen")?[h("view",{"class":"assay-inputs rate-inputs"},page,[each(get(page.data,"rateFields"),(v3,i3)=>h("label",{},page,[h("text",{},page,[""+str(get(v3,"label"))+" %"]),
+h("input",{"aria-label":""+str(get(v3,"label"))+"系数","type":"digit","data-key":get(v3,"key"),"value":(get(get(page.data,"rateEdit"),get(v3,"key")) || ""),"placeholder":(get(v3,"ref")?(get(get(get(get(get(page.data,"results"),0),"statement"),"cells"),get(v3,"ref")) || "未计价"):(get(get(get(page.data,"results"),0),"silverRate") || "未填")),"bindinput":"editRate","maxlength":"10"},page,[])]))]),
+h("view",{"class":"muted"},page,["仅本次生效"+str(((get(get(page.data,"samples"),"length") > 1)?"，用于全部样品":""))+"。留空沿用所选值，0 按零算。银价折算和银回收分别计算。"]),
+h("button",{"size":"mini","bindtap":"resetRates"},page,["恢复初始系数"])]:null]),
+each(get(page.data,"results"),(v4,i4)=>h("view",{"class":"card photo-result"},page,[h("view",{"class":"sample-heading"},page,[h("text",{},page,[""+str((get(page.data,"assayPhoto")?"每吨试算":"计价单复算"))+""+str(((get(page.data,"assayPhoto") && (get(get(page.data,"samples"),"length") > 1))?(((" · 图 " + get(get(get(page.data,"samples"),i4),"index")) + " · 样品 ") + get(get(get(page.data,"samples"),i4),"row")):""))+""]),
+get(page.data,"assayPhoto")?h("button",{"size":"mini","data-idx":get(get(get(page.data,"samples"),i4),"index"),"bindtap":"previewSample"},page,["核对原图"]):h("button",{"size":"mini","bindtap":"preview"},page,["核对原图"])]),
+h("image",{"class":"statement","doc":(get(v4,"statement") || get(v4,"draft")),"data-idx":i4,"role":"button","aria-label":"放大结算单","bindtap":"zoomStatement"},page,[]),
+get(v4,"statement")?h("view",{"class":"bill-summary"},page,[h("text",{},page,[""+str((get(page.data,"assayPhoto")?"试算单价":"应付金额"))+""]),
+h("text",{},page,[""+str(get(v4,"amount"))+""+str((get(page.data,"assayPhoto")?" 元/吨":" 元"))+""])]):h("view",{"class":"trial-note"},page,[""+str((get(page.data,"quoteBusy")?"正在获取当日参考价…":((get(v4,"hint") || get(v4,"warning")) || "请补齐下方数据")))+""]),
+h("view",{"class":"bill-actions"},page,[h("button",{"size":"mini","class":"primary","data-idx":i4,"disabled":(!get(v4,"statement")),"bindtap":"exportSample"},page,["导出结算单"]),
+h("button",{"size":"mini","class":"save-photo","data-idx":i4,"disabled":(!get(v4,"statement")),"bindtap":"savePhoto"},page,[""+str((get(v4,"saved")?"已保存":"保存记录"))+""]),
+h("button",{"size":"mini","data-idx":i4,"bindtap":"zoomStatement"},page,["放大查看"])]),
+get(v4,"saved")?h("view",{"class":"saved-photo","role":"status"},page,["已存本机，可在首页左上角「历史记录」查看和导出。"]):null,
+((!get(page.data,"assayPhoto")) && get(v4,"statement"))?h("view",{"class":"muted"},page,["每吨 "+str(get(get(v4,"report"),"unit"))+" 元 · "+str(get(get(v4,"report"),"weight"))+" 吨 · "+str(get(get(v4,"report"),"scheme"))+""]):null,
+(get(page.data,"assayPhoto") && (!get(page.data,"quoteBusy")))?h("view",{"class":"muted"},page,[""+str(get(page.data,"priceSource"))+""]):null,
+(get(v4,"statement") && get(v4,"warning"))?h("view",{"class":"trial-note"},page,[""+str(get(v4,"warning"))+""]):null,
+(!get(page.data,"assayPhoto"))?h("view",{"class":"muted"},page,[""+str(get(page.data,"hint"))+""]):null,
+h("view",{"class":"file-links"},page,[get(page.data,"assayPhoto")?h("button",{"size":"mini","data-section":"prices","bindtap":"goToInputs"},page,[""+str((get(page.data,"missingPrices")?"补填价格":"修改行情与计价方式"))+""]):null,
+h("button",{"size":"mini","data-idx":i4,"bindtap":"goToInputs"},page,[""+str((get(page.data,"assayPhoto")?"核对样品数据":"修改识别数据"))+""])])]))]:null,
+(get(page.data,"assayPhoto") && (!get(page.data,"loading")))?[get(get(page.data,"samples"),"length")?h("view",{"class":"card trial"},page,[h("view",{"class":"title"},page,["行情与计价方式"]),
 h("picker",{"range":get(page.data,"priceModes"),"value":get(page.data,"priceMode"),"bindchange":"selectTrial"},page,[""+str(get(get(page.data,"priceModes"),get(page.data,"priceMode")))+" ▾"]),
-(!get(page.data,"priceMode"))?h("view",{"class":"muted"},page,["铜、银、钯回收 87%，金 93.5%。金扣 13 元/克，银按 81% 折算，钯扣 100 元/克。锡单补 500 元/点，系数 100%。"]):h("view",{"class":"muted"},page,["采用本机分档和「"+str(get(page.data,"scheme"))+"」。未指定的回收系数和金、银、钯扣费沿用历史测试值。锡按分档规则处理。"]),
+(!get(page.data,"priceMode"))?h("view",{"class":"muted"},page,["金扣 13 元/克，钯扣 100 元/克，锡单补 500 元/点。回收和折算按上方所选系数计算。"]):h("view",{"class":"muted"},page,["采用本机分档和「"+str(get(page.data,"scheme"))+"」。未指定的回收系数和金、银、钯扣费沿用历史测试值。锡按分档规则处理。"]),
 h("view",{"class":"trial-actions"},page,[h("button",{"size":"mini","class":"primary","bindtap":"today","disabled":get(page.data,"quoteBusy")},page,[""+str((get(page.data,"quoteBusy")?"查询中…":"采用今日参考价"))+""]),
 get(page.data,"fromSheet")?h("button",{"size":"mini","bindtap":"selectPrevious"},page,["用当前单原价"]):null]),
 h("view",{"class":"muted"},page,[""+str(get(page.data,"priceSource"))+""]),
-h("view",{"class":"assay-inputs"},page,[each(get(page.data,"priceFields"),(v3,i3)=>h("label",{},page,[h("text",{},page,[""+str(get(v3,"label"))+""]),
-h("input",{"aria-label":get(v3,"label"),"type":"digit","data-key":get(v3,"key"),"value":get(get(page.data,"prices"),get(v3,"key")),"placeholder":"手动输入","maxlength":"16","bindinput":"setPhotoPrice"},page,[])]))]),
-h("view",{"class":"muted"},page,["按 1 吨干料，各项截元后相加。镍和水分只记录，不另计费用、预付及化验费。"])]):null,
-each(get(page.data,"samples"),(v4,i4)=>h("view",{"class":"card sample"},page,[h("view",{"class":"sample-heading"},page,[h("text",{},page,["图 "+str(get(v4,"index"))+" · 样品 "+str(get(v4,"row"))+""]),
-h("button",{"size":"mini","data-idx":get(v4,"index"),"bindtap":"previewSample"},page,["核对原图"])]),
-h("input",{"class":"sample-number","aria-label":"样品编号","placeholder":"样品编号待核对","value":get(v4,"id"),"data-field":"id","data-idx":i4,"maxlength":"48","bindinput":"editGrade"},page,[]),
-h("view",{"class":"assay-inputs"},page,[each(get(page.data,"gradeFields"),(v5,i5)=>h("label",{},page,[h("text",{},page,[""+str(get(v5,"label"))+""]),
-h("input",{"type":"digit","aria-label":""+str(get(v4,"id"))+" "+str(get(v5,"label"))+"","value":get(v4,get(v5,"key")),"data-field":get(v5,"key"),"data-idx":i4,"maxlength":"16","placeholder":"未报","bindinput":"editGrade"},page,[])]))]),
-get(get(get(page.data,"results"),i4),"hint")?h("view",{"class":"muted"},page,[""+str(get(get(get(page.data,"results"),i4),"hint"))+""]):null,
-get(get(get(page.data,"results"),i4),"warning")?h("view",{"class":"trial-note"},page,[""+str(get(get(get(page.data,"results"),i4),"warning"))+""]):null,
-get(get(get(page.data,"results"),i4),"unit")?[h("view",{"class":"sample-total"},page,[h("text",{},page,["试算单价"]),
-h("text",{},page,[""+str(get(get(get(page.data,"results"),i4),"unit"))+" 元/吨"])]),
-h("image",{"class":"statement","doc":get(get(get(page.data,"results"),i4),"statement"),"data-idx":i4,"role":"button","aria-label":"放大样品结算单","bindtap":"zoomStatement"},page,[]),
-h("view",{"class":"bill-actions"},page,[h("button",{"size":"mini","data-idx":i4,"bindtap":"zoomStatement"},page,["放大查看"]),
-h("button",{"size":"mini","class":"primary","data-idx":i4,"bindtap":"exportSample"},page,["导出结算单"])]),
-h("view",{"class":"muted"},page,["铜调整额 · "+str(get(get(get(get(page.data,"results"),i4),"copper"),"value"))+" 元/吨"]),
-h("view",{"class":"muted"},page,[""+str(get(get(get(get(page.data,"results"),i4),"copper"),"formula"))+""]),
-h("view",{"class":"muted"},page,["折算银价 · "+str(get(get(get(page.data,"results"),i4),"silver"))+""])]:null]))]:null,
+h("view",{"class":"assay-inputs"},page,[each(get(page.data,"priceFields"),(v5,i5)=>h("label",{},page,[h("text",{},page,[""+str(get(v5,"label"))+""]),
+h("input",{"aria-label":get(v5,"label"),"type":"digit","data-key":get(v5,"key"),"value":get(get(page.data,"prices"),get(v5,"key")),"placeholder":"手动输入","maxlength":"16","bindinput":"setPhotoPrice"},page,[])]))]),
+h("view",{"class":"muted"},page,["参考价中沪银已折算为元/克。按 1 吨干料，各项截元后相加。镍和水分只记录，不另计费用、预付及化验费。"]),
+h("button",{"size":"mini","bindtap":"viewPhotoResult"},page,["查看结算单"])]):null,
+each(get(page.data,"samples"),(v6,i6)=>h("view",{"class":"card sample photo-fields"},page,[h("view",{"class":"sample-heading"},page,[h("text",{},page,["图 "+str(get(v6,"index"))+" · 样品 "+str(get(v6,"row"))+""]),
+h("button",{"size":"mini","data-idx":get(v6,"index"),"bindtap":"previewSample"},page,["核对原图"])]),
+h("input",{"class":"sample-number","aria-label":"样品编号","placeholder":"样品编号待核对","value":get(v6,"id"),"data-field":"id","data-idx":i6,"maxlength":"48","bindinput":"editGrade"},page,[]),
+h("view",{"class":"assay-inputs"},page,[each(get(page.data,"gradeFields"),(v7,i7)=>h("label",{},page,[h("text",{},page,[""+str(get(v7,"label"))+""]),
+h("input",{"type":"digit","aria-label":""+str(get(v6,"id"))+" "+str(get(v7,"label"))+"","value":get(v6,get(v7,"key")),"data-field":get(v7,"key"),"data-idx":i6,"maxlength":"16","placeholder":"未报","bindinput":"editGrade"},page,[])]))]),
+get(get(get(page.data,"results"),i6),"unit")?[h("view",{"class":"muted"},page,["铜调整额 · "+str(get(get(get(get(page.data,"results"),i6),"copper"),"value"))+" 元/吨"]),
+h("view",{"class":"muted"},page,[""+str(get(get(get(get(page.data,"results"),i6),"copper"),"formula"))+""]),
+h("view",{"class":"muted"},page,["折算银价 · "+str(get(get(get(page.data,"results"),i6),"silver"))+""])]:null,
+h("button",{"size":"mini","data-idx":i6,"bindtap":"viewPhotoResult"},page,["查看结算单"])]))]:null,
 (((!get(page.data,"loading")) && (!get(page.data,"invalid"))) && (!get(page.data,"assayPhoto")))?[((get(page.data,"photo") && (!get(get(page.data,"cells"),"B6"))) && (!get(page.data,"manualPricing")))?h("button",{"size":"mini","bindtap":"manualSample"},page,["手动填写化验数据"]):null,
 get(page.data,"excelNames")?h("view",{"class":"card"},page,["工作表",
-each(get(page.data,"excelNames"),(v6,i6)=>h("view",{"class":"muted"},page,[""+str(v6)+""]))]):[h("view",{"class":"card"},page,[h("view",{"class":"title"},page,["结算信息"]),
+each(get(page.data,"excelNames"),(v8,i8)=>h("view",{"class":"muted"},page,[""+str(v8)+""]))]):[h("view",{"class":"card photo-fields"},page,[h("view",{"class":"title"},page,["结算信息"]),
 h("view",{"class":"muted"},page,["每吨费用、化验费按原单带符号填写，扣款填负数。费用和预付留空按零计算。"]),
-each(get(page.data,"metadata"),(v7,i7)=>h("view",{"class":"field"},page,[h("text",{},page,[""+str(get(v7,"label"))+""]),
-h("input",{"maxlength":"36","value":get(get(page.data,"cells"),get(v7,"key")),"placeholder":((get(v7,"key") === "C3")?"必填":"核对"),"data-key":get(v7,"key"),"bindinput":"edit"},page,[])]))]),
+each(get(page.data,"metadata"),(v9,i9)=>h("view",{"class":"field"},page,[h("text",{},page,[""+str(get(v9,"label"))+""]),
+h("input",{"maxlength":"36","value":get(get(page.data,"cells"),get(v9,"key")),"placeholder":((get(v9,"key") === "C3")?"必填":"核对"),"data-key":get(v9,"key"),"bindinput":"edit"},page,[])]))]),
 h("view",{"class":"card"},page,[h("view",{"class":"title"},page,["金属数据"]),
 h("picker",{"range":get(page.data,"modes"),"value":get(page.data,"mode"),"bindchange":"changeMode"},page,["锡计价方式 · "+str(get(get(page.data,"modes"),get(page.data,"mode")))+" ▾"]),
 h("view",{"class":"muted"},page,["铜、锡品位按百分数填写，其余按克/吨。并铜时铜行填合并品位。银填折算后价，银扣费填正数。锡填元/点。"]),
@@ -6123,11 +6413,12 @@ h("text",{},page,["品位"]),
 h("text",{},page,["行情价"]),
 h("text",{},page,["调整额"]),
 h("text",{},page,["系数%"])]),
-each(get(page.data,"grid"),(v8,i8)=>h("view",{"class":"metal-row"},page,[h("text",{},page,[""+str(get(v8,"name"))+""]),
-each(get(v8,"fields"),(v9,i9)=>h("input",{"maxlength":"20","value":get(get(page.data,"cells"),v9),"placeholder":"—","data-key":v9,"bindinput":"edit"},page,[]))])),
+each(get(page.data,"grid"),(v10,i10)=>h("view",{"class":"metal-row"},page,[h("text",{},page,[""+str(get(v10,"name"))+""]),
+each(get(v10,"fields"),(v11,i11)=>h("input",{"maxlength":"20","value":get(get(page.data,"cells"),v11),"placeholder":"—","data-key":v11,"bindinput":"edit"},page,[]))])),
 h("view",{"class":"muted"},page,["铜调整额填原单值供核对。默认按金、银品位联动，需固定金额可在计价设置里手填。未计价的金属请确认原单品位及计价栏。"]),
 h("checkbox-group",{"bindchange":"check"},page,[h("label",{},page,[h("checkbox",{"value":"ok","color":"#145446","checked":get(page.data,"reviewed")},page,[]),
 "已核对原件、空白项及费用正负号"])])])],
+get(page.data,"photo")?h("button",{"size":"mini","bindtap":"viewPhotoResult"},page,["查看结算单"]):null,
 h("button",{"class":"primary","bindtap":"confirm","disabled":((!get(page.data,"excelNames")) && (!get(page.data,"reviewed")))},page,["确认导入并复算"])]:null,
 get(page.data,"error")?h("view",{"class":"error"},page,[""+str(get(page.data,"error"))+""]):null])])
 },
@@ -6144,8 +6435,9 @@ h("button",{"data-format":"md","bindtap":"generate"},page,["Markdown"])])]):null
 get(page.data,"fileName")?h("view",{"class":"card"},page,[h("view",{"class":"title"},page,["文件已生成"]),
 h("view",{},page,[""+str(get(page.data,"fileName"))+""]),
 (get(page.data,"canPreview") && (get(page.data,"format") !== "md"))?h("button",{"class":"primary","bindtap":"preview"},page,["预览文件"]):null,
+get(page.data,"canSendFile")?h("button",{"class":"primary","bindtap":"sendFile"},page,["系统分享 / 保存文件"]):null,
 get(page.data,"canShare")?h("button",{"bindtap":"share"},page,["下载文件"]):h("view",{"class":"muted"},page,["请使用支持文件下载的浏览器。"]),
-h("view",{"class":"muted"},page,["退出本页后清理临时导出文件。"])]):null,
+h("view",{"class":"muted"},page,["如微信无法下载，请用系统浏览器打开网页，重新导入并生成。本机历史记录仅在当前浏览器可见。"])]):null,
 get(page.data,"error")?h("view",{"class":"error"},page,[""+str(get(page.data,"error"))+""]):null])])
 }};
 // 网页只在当前标签页内持有用户选择的 File 和试算生成的 Blob。
@@ -6248,6 +6540,20 @@ const installFileHandlers = (() => {
     },
     unlinkSync:release
   };
+  function safeName(name) {
+    return name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,'_');
+  }
+  function shareableFile({blob,name}) {
+    try {
+      if (typeof File !== 'function' || typeof navigator.share !== 'function' ||
+          typeof navigator.canShare !== 'function') return null;
+      // Test the actual export and its MIME type. A browser may support PDF only.
+      const file = new File([blob],safeName(name),{type:blob.type.split(';')[0]});
+      return navigator.canShare({files:[file]}) ? file : null;
+    } catch (_) {
+      return null;
+    }
+  }
   function openFile(opts, preview) {
     run(opts, () => {
       const {blob,name} = lookup(opts.filePath);
@@ -6261,7 +6567,7 @@ const installFileHandlers = (() => {
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
         } else {
-          a.download = (opts.fileName || name).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_');
+          a.download = safeName(opts.fileName || name);
         }
         document.body.appendChild(a);
         a.click();
@@ -6348,11 +6654,32 @@ const installFileHandlers = (() => {
     const id = name.split('/').pop();
     if (id === 'export') {
       const generate = page.generate;
+      page.data.canSendFile = false;
+      let sending = false;
       page.generate = function(event) {
         generate.call(this,event);
-        if (this.data.fileName && files.has(this.filePath)) {
-          files.get(this.filePath).name = this.data.fileName;
-          this.setData({canPreview:this.data.format === 'pdf'});
+        const item = this.data.fileName && files.get(this.filePath);
+        if (item) {
+          item.name = this.data.fileName;
+          item.shareFile = shareableFile(item);
+        }
+        this.setData({canPreview:this.data.format === 'pdf',canSendFile:!!item?.shareFile});
+      };
+      page.sendFile = async function() {
+        const item = files.get(this.filePath);
+        if (sending || !this.data.canSendFile || !item?.shareFile || item.name !== this.data.fileName) return;
+        sending = true;
+        try {
+          // Call share directly from the tap, before yielding the user gesture.
+          if (this.data.error) this.setData({error:''});
+          await navigator.share({files:[item.shareFile]});
+        } catch (e) {
+          if (e?.name === 'AbortError' || /cancel/i.test(e?.message || '')) return;
+          if (files.get(this.filePath) === item && this.data.fileName === item.name) {
+            this.setData({error:'未能打开系统分享。请尝试下载文件，或在系统浏览器中重新生成。'});
+          }
+        } finally {
+          sending = false;
         }
       };
     }
@@ -6390,7 +6717,7 @@ function statementImage(doc){
 function zoomStatement(e){
   const {from,idx}=e.currentTarget.dataset;
   const doc=from==="history"?this.data.historicDoc:this.route==="review"?
-    this.data.results[idx].statement:this.data.statement||this.data.result?.statement;
+    this.data.results[idx].statement||this.data.results[idx].draft:this.data.statement||this.data.result?.statement;
   if(!doc)return;
   const dialog=document.createElement("dialog"),bar=document.createElement("div");
   dialog.className="sheet-zoom";dialog.setAttribute("aria-label","结算单大图");
@@ -6412,13 +6739,36 @@ function adapt(page){
   page.zoomStatement=zoomStatement;
   const settlement=require("./settlement");
   if(page.route==="review"){
+    const {photoReport}=require("./photo-result");
     page.exportSample=function(e){
       const idx=Number(e.currentTarget.dataset.idx);
+      const report=photoReport(this,idx);
+      if(!report)return;
       const result=this.data.results[idx];
-      if(!result?.statement)return;
-      this.sampleReport={doc:result.statement,title:this.data.samples[idx].id||"样品"+(idx+1),
-        source:"化验报告 · 1 吨试算",pay:result.unit};
+      this.sampleReport={...report,doc:result.statement,assay:!!this.data.assayPhoto,pay:result.amount};
       try{navigate("export",{from:"sample"});}finally{delete this.sampleReport;}
+    };
+    page.savePhoto=function(e){
+      const idx=Number(e.currentTarget.dataset.idx),report=photoReport(this,idx);
+      if(!report)return;
+      const result=this.data.results[idx];
+      try{
+        const added=require("./history").save({number:report.title,pay:result.amount,
+          unit:result.unit||report.unit,weight:report.weight},"detail",false,report);
+        this.setData({["results["+idx+"].saved"]:true});
+        toast(added?"已保存到本机历史记录":"本机已有这条记录");
+      }catch{
+        toast("保存失败，请检查浏览器是否允许本机存储，或先导出结算单。");
+      }
+    };
+    page.goToInputs=function(e){
+      const {section,idx}=e.currentTarget.dataset;
+      const node=section==="prices"?screenNode.querySelector(".trial"):screenNode.querySelectorAll(".photo-fields")[idx];
+      node?.scrollIntoView({block:"start"});
+    };
+    page.viewPhotoResult=function(e){
+      const idx=e.currentTarget.dataset.idx||0;
+      screenNode.querySelectorAll(".photo-result")[idx]?.scrollIntoView({block:"start"});
     };
   }
   if(page.route==="export"){
@@ -6431,7 +6781,7 @@ function adapt(page){
         getCurrentPages().at(-2).data.result.statement;
       this.report={...this.report,doc};
       this.setData({statement:doc,notice:historical?"只显示保存时记录的项目，缺项留空。":
-        sample?"每吨试算，未计整单费用及预付。":"按原表格式显示整元，实际应付金额见上方。"});
+        sample&&this.report.assay?"每吨试算，未计整单费用及预付。":"按原表格式显示整元，实际应付金额见上方。"});
     };
   }
   if(page.route==="home"){
