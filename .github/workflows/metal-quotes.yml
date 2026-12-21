@@ -1,0 +1,32 @@
+name: 金属参考价自动更新
+on:
+  workflow_dispatch:
+  schedule:
+    # GitHub 定时任务按 UTC，换算北京时间为 09:15、09:45 ... 16:45。
+    - cron: '15,45 1-8 * * *'
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: daily-metal-quotes
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: main
+      - name: 从上金所、华通和上期所采集
+        run: node update-quotes.cjs
+      - name: 仅提交公开报价并请求 Pages 重新发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git add -- quotes.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m '更新金属参考价'
+          git push origin HEAD:main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
