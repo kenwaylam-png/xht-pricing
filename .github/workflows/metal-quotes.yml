@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: main
-      - name: 从上金所、华通和上期所采集
+      - name: 采集黄金、沪银、钯与沪铜
         run: node update-quotes.cjs
       - name: 仅提交公开报价并请求 Pages 重新发布
         env:
