@@ -211,7 +211,7 @@
     .quote-date { margin-right: auto; }
     .quote-items {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       margin: 12px 0;
       background: var(--border);
       border: 1px solid var(--border);
@@ -227,8 +227,8 @@
     .quote-price small { color: var(--ink-muted); font-size: 11px; }
     .quote-item.is-stale strong, .quote-warning { color: var(--warn-ink); }
     .quote-schedule { margin-top: 4px; }
-    @media (max-width: 930px) {
-      .quote-items { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 720px) {
+      .quote-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 600px) {
       .quote-board { padding: 12px; margin-bottom: 14px; }
@@ -693,7 +693,7 @@
       <div class="quote-items" id="quoteItems"></div>
       <div class="quote-info">
         <span role="status" id="quoteStatus">正在读取参考价…</span>
-        <span>仅供核对，不会自动更改计价</span>
+        <span>仅供参考。沪银按元/千克展示，复算仍用原单的元/克。</span>
       </div>
       <div class="quote-detail quote-schedule" id="quoteSchedule"></div>
     </section>
@@ -2033,14 +2033,19 @@ function period(ms = Date.now()) {
   const month = next.toISOString().slice(2, 7).replace("-", "");
   return { day: local.toISOString().slice(0, 10), month };
 }
+// 钯只取不早于业务月份的首个双月合约。
+function palladiumMonth(month) {
+  if (!/^\d{2}(0[1-9]|1[0-2])$/.test(month)) throw Error("合约月份无效。");
+  const m = Number(month.slice(2));
+  return month.slice(0,2) + String(m + m % 2).padStart(2,"0");
+}
 function instruments(month) {
+  const pd = palladiumMonth(month);
   return [
-    {key:"auPrice", name:"金 9999", code:"Au99.99", unit:"元/克"},
-    {key:"agPrice", name:"华通三号银", code:"国标三号", unit:"元/克"},
-    {key:"cuPrice", name:"沪铜 " + month, code:"CU" + month, unit:"元/吨"},
-    {key:"pdPrice", name:"钯", code:"手动定价", unit:"元/克"},
-    {key:"snMarket", name:"沪锡 " + month, code:"SN" + month, unit:"元/吨", hint:"仅供参考。原单锡补价按元/点另填。"},
-    {key:"niMarket", name:"沪镍 " + month, code:"NI" + month, unit:"元/吨", hint:"仅供参考，原结算单未列镍的计价公式。"}
+    {key:"auPrice", name:"黄金9999", code:"Au99.99", unit:"元/克"},
+    {key:"agPrice", name:"沪银 " + month, code:"AG" + month, unit:"元/千克"},
+    {key:"pdPrice", name:"钯 " + pd, code:"PD" + pd, unit:"元/克"},
+    {key:"cuPrice", name:"沪铜 " + month, code:"CU" + month, unit:"元/吨"}
   ];
 }
 // 用字符串移动小数点，避免千克和克来回切换时产生浮点误差。
@@ -2054,7 +2059,7 @@ function convertSilver(text, toKg) {
   const b=toKg ? fraction.slice(3) : whole.slice(-3).padStart(3,"0")+fraction;
   return (a.replace(/^0+(?=\d)/,"")+"."+b.replace(/0+$/,"")).replace(/\.$/,"");
 }
-module.exports = { period, instruments, convertSilver };
+module.exports = { period, instruments, convertSilver, palladiumMonth };
 
 }};
 function require(id) {
@@ -2412,7 +2417,7 @@ loadSample("A");
   const {period,instruments}=require("./price-board");
   const board=$("quoteBoard"),items=$("quoteItems"),refresh=$("refreshQuotes"),status=$("quoteStatus");
   let previous=null;
-  const sources={auPrice:"sge",agPrice:"ht",cuPrice:"shfe",snMarket:"shfe",niMarket:"shfe"};
+  const sources={auPrice:["sge"],agPrice:["shfe","sina"],pdPrice:["sina"],cuPrice:["shfe","sina"]};
   function render(snapshot,offline=false) {
     const now=Date.now(),{day,month}=period(now);
     const oldest=period(now-7*86400000).day;
@@ -2422,25 +2427,24 @@ loadSample("A");
     const grid=document.createDocumentFragment();
     for(const {key,name,code,unit} of instruments(month)){
       const raw=quotes[key];
-      const manual=key==="pdPrice",silver=key==="agPrice";
       const stamp=String(raw?.time||"").slice(0,10);
-      const valid=!manual&&raw&&raw.provider===sources[key]&&raw.code===code&&raw.unit===unit&&
+      const valid=raw&&raw.key===key&&sources[key].includes(raw.provider)&&raw.code===code&&raw.unit===unit&&
         /^\d+(?:\.\d{1,6})?$/.test(raw.price)&&+raw.price>0&&+raw.price<=1e8&&
         /^\d{4}-\d\d-\d\d$/.test(stamp)&&stamp>=oldest&&stamp<=day&&
-        !(raw.fetched>now+60000)&&!(raw.at>now+60000)&&
-        (!silver || (!offline&&stamp===day&&snapshot.day===day&&!raw.stale));
+        (key!=="agPrice" || /^\d+(?:\.\d{1,3})?$/.test(raw.price))&&Number.isSafeInteger(raw.fetched)&&raw.fetched<=now+60000&&raw.fetched<=snapshot.fetched&&!(raw.at>now+60000);
       const stale=valid&&(offline||raw.stale||stamp!==day||snapshot.day!==day);
       const card=add(grid,"div","","quote-item"+(stale?" is-stale":""));
-      const label=add(card,"h3",name.split(" ")[0]+(key==="auPrice"?" 9999":""));
-      if(!manual&&!silver)add(label,"span",code,"quote-code");
+      const label=add(card,"h3",name);
+      if(key==="auPrice")add(label,"span",code,"quote-code");
       const price=add(card,"div","","quote-price");
       add(price,"strong",valid?raw.price:"—","num");
       add(price,"small",unit);
       if(valid){
+        if(key==="agPrice")add(card,"div","折合 "+require("./price-board").convertSilver(raw.price,false)+" 元/克","quote-detail");
         add(card,"div",raw.name,"quote-detail");
         add(card,"div",(stale?"缓存 · ":"")+raw.time.slice(0,16),"quote-detail"+(stale?" quote-warning":""));
       }else{
-        const reason=manual?"按约定手填":offline?"暂未连接":silver?"今日结算价未公布":
+        const reason=offline?"暂未连接":
           snapshot.day===day&&missing[key]||"暂无符合条件的报价";
         add(card,"div",reason,"quote-detail");
       }
@@ -2462,7 +2466,7 @@ loadSample("A");
       previous=snapshot;
       const current=snapshot.day===period().day;
       status.classList.toggle("quote-warning",!current);
-      status.textContent=current?snapshot.status||"已读取参考价":"今日行情尚未更新，过期价格不显示。";
+      status.textContent=current?snapshot.status||"已读取参考价":"今日行情尚未更新，历史价格会标为缓存。";
     }catch{
       render(previous||{},true);
       status.classList.add("quote-warning");
