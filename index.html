@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#135345"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iH+9/RVUQOHDypvv4HortCFTDtszYhBVyr4rI8NwE1k='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HCuEcHA9QEDskQ7MCks405ApVSoW4Bo8pYx6/y3NV/E='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
 <title>鑫浩泰采购计价台</title><style>
 :root {
   --rpx: min(calc(100vw / 750), .58px);
@@ -471,6 +471,30 @@ dialog.sheet-zoom{padding:0;width:min(96vw,1120px);max-width:96vw;max-height:94v
 .voice-check span{flex-shrink:0}
 .voice-check strong{overflow-wrap:anywhere;text-align:right}
 .voice-check .unchanged,.voice-check .unchanged strong{font-weight:400;color:#61746a}
+
+.check-page .check-import .muted{margin:7px 0 4px}
+.check-page .sample-heading>div{min-width:0;overflow-wrap:anywhere}
+.check-page .sample-heading button{flex-shrink:0}
+.check-page .preview{margin-top:12px;cursor:zoom-in}
+.check-page .check-rules,.check-page .check-other,.check-page .check-count,.check-page .check-base,.check-page .check-sample{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.check-page .check-rules,.check-page .check-other{font-size:14px;color:#49675d}
+.check-page .check-rules{margin-top:12px;border-top:1px solid #e1e9e4;padding-top:9px}
+.check-page .check-other{justify-content:center;flex-wrap:wrap}
+.screen .check-page .check-rules button,.screen .check-page .check-other button{margin:0;color:#136452;background:none;padding:0 2px;line-height:32px;font-size:14px}
+.check-page .check-count,.check-page .check-base{background:#eff6f3;border-radius:8px;padding:10px 12px;font-size:14px;margin-top:10px;font-weight:600;font-variant-numeric:tabular-nums}
+.check-page .check-base span:last-child{font-size:18px}
+.check-page .check-count{margin-bottom:4px;flex-wrap:wrap}
+.check-page .check-sample{padding:11px 0;border-bottom:1px solid #edf2ef;font-size:14px}
+.check-page .check-sample:last-child{border:0;padding-bottom:0}
+.check-page .check-sample>span{white-space:nowrap;font-weight:600}
+.check-page .check-sample>div{text-align:right;line-height:1.55}
+.check-page .check-missing{color:#85510a;font-size:13px}
+.check-page .over{color:#ac2622;font-weight:600}
+.check-page .check-ref{color:#60736c;background:#f6f8f7;border:0;font-size:14px}
+.check-page .readings{grid-template-columns:32% 30% 38%}
+.check-page .check-edit{margin-top:15px;border-top:1px solid #e4ece7;padding-top:12px}
+.check-page .check-edit input{padding:7px 5px}
+.check-page .check-edit .assay-inputs{margin-bottom:0}
 </style></head>
 <body><div id="app"><header class="topbar"><button class="back" aria-label="返回" hidden></button><span class="navtitle">鑫浩泰采购计价台</span></header>
 <main class="screen"><noscript>请在浏览器中启用 JavaScript 使用计价功能。</noscript></main></div>
@@ -2011,7 +2035,7 @@ module.exports = {list,save,timeLabel,clear(){wx.removeStorageSync(key);}};
           if (formula) formulas[key] = text(formula);
           if (assay) {
             const type = attr(cell,'t');
-            if (formula || (type && !['n','s','inlineStr','str'].includes(type))) uncertain[key] = true;
+            if (formula && (!type || type==='n') && !uncertain[key]) uncertain[key]='cache'; else if (formula || (type && !['n','s','inlineStr','str'].includes(type))) uncertain[key] = true;
             if (Object.prototype.hasOwnProperty.call(cells,key)) uncertain[key] = true;
           }
           // For assay comparisons keep the decimal stored in the XML, including
@@ -2212,7 +2236,7 @@ const utf8=text=>new TextEncoder().encode(text);
 
 },
 "assay":function(module,exports,require){
-const {roles,names,evaluate}=require('./assay-math');
+const {roles,tests,names,evaluate}=require('./assay-math');
 const {parseFile,joinableBatch}=require('./assay-read');
 
 function groupSources(sources){
@@ -2233,7 +2257,7 @@ function groupSources(sources){
     if(!grouped.has(key))grouped.set(key,{
       title:row.batch || ('未标批号 · 第 '+(grouped.size+1)+' 组'),
       records:[],needsReview:!row.batch||!!row.image||conflicting,confirmed:false,
-      chosen:[null,null,null,null]
+      chosen:roles.map(()=>null)
     });
     const batch=grouped.get(key);
     batch.records.push(row);
@@ -2275,22 +2299,48 @@ function summarize(batch){
       multiple:choices.length>1,options,index:choices.indexOf(current)+1,
       reason:choices.length?'请选择来源行':'没有可用来源行'};
   });
-  const pending=slots.filter(s=>!s.selected).map(s=>s.role);
-  const confirm=batch.needsReview && !batch.confirmed;
-  const reason=pending.length?'待确认来源 · '+pending.join('、'):confirm?'请先核对原件及批次':'';
-  const symbols=Object.keys(names).filter(symbol=>batch.records.some(row=>row.values[symbol]));
-  const items=symbols.map(symbol=>evaluate(symbol,batch.chosen,reason));
-  const alerts=items.reduce((sum,item)=>sum+item.alerts.length,0);
-  const incomplete=items.filter(item=>item.status==='pending').length;
-  const evaluated=items.filter(item=>item.status==='alert'||item.status==='ok').length;
-  return {title:batch.title,slots,items,alerts,incomplete,evaluated,confirm,reason,canConfirm:!pending.length,
-    image:batch.records.some(r=>r.image),confirmed:batch.confirmed};
+
+  const relevant=batch.chosen.slice(0,-1);
+  const cached=relevant.some(row=>Object.values(row?.values||{}).some(cell=>cell.cached));
+  const confirm=(batch.needsReview||cached) && !batch.confirmed;
+  const prompt=cached?'表内有公式，显示的是 Excel 上次保存的结果。请核对后再检查。':'请核对原值、批次和样别，确认后计算。';
+  const reason=!batch.chosen[0]?'请提供或选择结算行，不能用样品均值代替。':confirm?prompt:'';
+  const symbols=Object.keys(names).filter(symbol=>batch.chosen.some(row=>{
+    const cell=row?.values[symbol];
+    return cell&&(String(cell.raw??'').trim()||cell.error);
+  }));
+  const items=symbols.map(symbol=>{
+    const item=evaluate(symbol,batch.chosen,reason);
+    if(!relevant.some(row=>{
+      const cell=row?.values[symbol];
+      return cell&&(String(cell.raw??'').trim()||cell.error);
+    }))item.threshold=null;
+    return item;
+  });
+  const checks=items.filter(m=>m.threshold);
+  const bySample=tests.map((role,index)=>{
+    const alerts=[],missing=[];
+    for(const m of checks){
+      const reading=m.values[index];
+      if(reading.alert)alerts.push(m.name+' '+reading.deviation);
+      if(!reading.deviation)missing.push(m.name);
+    }
+    return {role,alerts:alerts.join('、'),missing:missing.join('、')};
+  });
+  const alerts=checks.reduce((sum,item)=>sum+item.alerts.length,0);
+  const incomplete=checks.reduce((sum,item)=>sum+item.incomplete,0);
+  const evaluated=checks.reduce((sum,item)=>sum+item.evaluated,0);
+  const canConfirm=!!batch.chosen[0]&&checks.length>0;
+  return {title:batch.title,slots,items,alerts,incomplete,evaluated,normal:evaluated-alerts,bySample,confirm,
+    reason:!checks.length?'请补充金属品位。':reason,canConfirm,hasBase:!!batch.chosen[0],
+    needsSelection:slots.some(s=>!s.selected&&s.options.length>1),
+    reference:!!batch.chosen.at(-1),image:batch.records.some(r=>r.image),confirmed:batch.confirmed};
 }
 async function collect(files, load=async file=>file.bytes, offset=0){
   const sources=[], notes=[];
   for(const [i,file] of files.entries()){
     const parsed=await parseFile({name:file.name,index:i+offset,bytes:await load(file)});
-    if(!parsed.sources.length)notes.push(file.name+' · '+(parsed.summaries?'识别到差异或结算汇总，缺少四路原始行。':'未识别到可用的化验数据行。'));
+    if(!parsed.sources.length)notes.push(file.name+' · '+(parsed.summaries?'识别到汇总，缺少样品和结算品位。':'未识别到可用的化验数据行。'));
     else if(parsed.summaries)notes.push(file.name+' · 已跳过 '+parsed.summaries+' 张汇总表。');
     for(const row of parsed.sources)sources.push(row);
   }
@@ -2372,13 +2422,13 @@ module.exports={readCsv,column};
 
 },
 "assay-read":function(module,exports,require){
-const {roles,names,normalizeUnit}=require('./assay-math');
+const {roleOf,names,normalizeUnit}=require('./assay-math');
 const {readCsv}=require('./assay-csv');
 const has=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
 const clean=v=>String(v==null?'':v).trim();
 const label=v=>clean(v).replace(/[\s：:]/g,'');
 const strong=/^(?:(?:生产|检测|样品|物料|来料)?(?:批号|批次号?|批次编号|炉号)|报告编号|样品编号)$/;
-const weak=/^(?:编号|编号\/重量|样品号|样号|样本编号|化验编号|化验编码)$/;
+const weak=/^(?:编号|编号[／/]重量|样品号|样号|样本编号|化验编号|化验编码)$/;
 const route=/^(?:样别|样品类别|样品类型|样品名称|取样方式|化验单位|样品来源|化验来源|样品种类|检测来源|来源|路别|类别|类型|样品|样本|样品标识|组别)$/;
 const elementTitle=/^(元素|分析元素|元素名称|项目|检测项目|检测元素|分析项目|化验项目|金属|金属名称|成分)$/;
 const resultTitle=/^(检测值|化验值|结果|测定值|结果值|实测值|检测结果|分析结果|化验结果|品位|含量)$/;
@@ -2449,11 +2499,12 @@ function readCell(sheet,row,col,meta,extraUnit){
   const fmt=sheet.formats && sheet.formats[address] || '';
   const extra=normalizeUnit(extraUnit);
   let error=meta.error;
-  if(sheet.uncertain && sheet.uncertain[address])error='公式或异常单元格';
+  const cached=sheet.uncertain?.[address]==='cache' && !!sheet.numericCells?.[address];
+  if(sheet.uncertain?.[address]&&!cached)error=has(sheet.formulas||{},address)?'公式无可用结果':'异常单元格';
   else if(/(^|[^a-z])(?:y{2,4}|d{1,4}|h{1,2}:|m{1,2}\/)/i.test(fmt))error='单元格为日期或时间';
   else if(extraUnit&&!extra)error='单位不明';
   else if(extra&&meta.unit&&extra!==meta.unit)error='单位冲突';
-  return {address,raw:raw==null?'':String(raw),unit:meta.unit||extra,percent:(typeof raw==='number'||!!(sheet.numericCells&&sheet.numericCells[address])) && /%/.test(fmt.replace(/"[^"]*"|\\./g,'')),error};
+  return {address,cached,raw:raw==null?'':String(raw),unit:meta.unit||extra,percent:(typeof raw==='number'||!!(sheet.numericCells&&sheet.numericCells[address])) && /%/.test(fmt.replace(/"[^"]*"|\\./g,'')),error};
 }
 function put(target,symbol,cell) {
   const prior=target[symbol];
@@ -2474,9 +2525,10 @@ function describe(row){
     else if(elementTitle.test(s))info.element=col;
     else if(resultTitle.test(s))info.result=col;
     else if(/^(?:检测|计量|含量)?单位$/.test(s))info.unit=col;
-    else if(roles.includes(s))info.routes.push({col,role:s});
+    else if(roleOf(s))info.routes.push({col,role:roleOf(s)});
     else if(item)info.metals.push({col,...item});
   }
+  if(info.routes.length && info.element)info.role=undefined;
   if(!info.batch && info.identifier)info.batch=info.identifier;
   if(info.element && (info.routes.length||info.result))return {...info,vertical:true};
   if(info.metals.length && (info.batch||info.code||info.role||info.metals.length>=2))return info;
@@ -2498,7 +2550,7 @@ function metadata(rows) {
       else if(/^(?:客户代码|客户编号|供应商编号|客户|供应商)$/.test(key))out.context=value;
       else if(/^(?:生产日期|采样日期|取样日期|批次日期|日期)$/.test(key))out.date=value;
       else if(route.test(key))out.role=value;
-      else if(roles.includes(key))out.role=key;
+      else if(roleOf(key))out.role=roleOf(key);
     }
   }
   if(!out.batch && out.identifier)out.batch=out.identifier;
@@ -2518,7 +2570,7 @@ function parseSheet(sheet, file, sheetIndex) {
     const {head,index}=blocks[b];
     const meta=metadata(ordered.slice(b?Math.max(blocks[b-1].index+1,index-3):0,index));
     const rows=ordered.slice(index+1,b+1<blocks.length?blocks[b+1].index:ordered.length);
-    const form=head.code && label(ordered[index].cells[head.code])==='编号/重量';
+    const form=head.code && /^编号[／/]重量$/.test(label(ordered[index].cells[head.code]));
     const groupRef=file.index+'-'+sheetIndex+'-'+head.n;
     const unitRow=rows[0] && head.metals.some(m=>normalizeUnit(rows[0].cells[m.col])) &&
       head.metals.every(m=>!clean(rows[0].cells[m.col])||normalizeUnit(rows[0].cells[m.col])) ? rows.shift() : null;
@@ -2533,13 +2585,13 @@ function parseSheet(sheet, file, sheetIndex) {
       const weakId=form ? printedId : head.code ? code : meta.code;
       const rawRole=label(head.role ? read(row,head.role) : meta.role);
       if(head.role && sheet.uncertain && sheet.uncertain[head.role+row.n])continue;
-      if(excluded.test(rawRole))continue;
-      const exact=roles.includes(rawRole)?rawRole:'';
+      const exact=roleOf(rawRole);
+      if(!exact&&excluded.test(rawRole))continue;
       if(form && !exact && !/^(?:内取内化小样|小样[一二12]|小样[（(].+[）)])$/.test(rawRole))continue;
       if(!head.vertical && !head.role && !meta.role && !head.batch && !head.code && !meta.batch && !meta.code){
         if(!head.metals.every(item=>item.unit) || row.cols.some(c=>!head.metals.some(item=>item.col===c)))continue;
       }
-      if(!exact && row.cols.some(c=>excluded.test(label(row.cells[c]))))continue;
+      if(!exact && !head.routes.length && row.cols.some(c=>excluded.test(label(row.cells[c]))))continue;
       if(!head.vertical && !exact && row.cols.some(c=>strong.test(label(row.cells[c])) || weak.test(label(row.cells[c]))))continue;
       // A combined number/weight cell is scoped to this printed block, never a cross-file join key.
       const id=batch || weakId || '';
@@ -2562,7 +2614,7 @@ function parseSheet(sheet, file, sheetIndex) {
           const extra=unitRow?read(unitRow,item.col):read(row,head.unit);
           put(source.values,item.symbol,readCell(sheet,row,item.col,item,extra));
         }
-        if(!Object.values(source.values).some(c=>clean(c.raw) || c.error))continue;
+        if(!exact&&!Object.values(source.values).some(c=>clean(c.raw) || c.error))continue;
         sources.push(source);
       }
     }
@@ -2589,8 +2641,13 @@ module.exports={parseFile,parseSheet,metal,joinableBatch};
 
 },
 "assay-math":function(module,exports,require){
-// Compare the unrounded ratio |4x - sum| / sum using integer cross-products.
-const roles = ['外样内化', '外取小样', '内取内化', '小样'];
+const tests = ['外样内化','内取内化','内取小样'];
+const roles = ['结算', ...tests, '外取小样'];
+const roleOf = s => {
+  if (/^(?:最终)?结算(?:品位|样|样品)?$/.test(s)) return '结算';
+  if (s === '小样' || s === '内取内化小样') return '内取小样';
+  return roles.includes(s) ? s : '';
+};
 const names = {
   Cu:'铜', Au:'金', Ag:'银', Pd:'钯', Sn:'锡', Ni:'镍', Sb:'锑', Pb:'铅', Fe:'铁',
   S:'硫', H2O:'水分', Pt:'铂', Zn:'锌', Co:'钴', As:'砷', Bi:'铋', Cd:'镉', Al:'铝', Cr:'铬',
@@ -2636,70 +2693,66 @@ function readValue(cell) {
   return {text:decimal(coefficient, places),unit};
 }
 
-function deviationLabel(numerator, sum, threshold) {
-  const precision = ten(4);
-  const rounded = (numerator * precision + sum / BigInt(2)) / sum;
-  if (rounded === BigInt(threshold) * precision && numerator !== sum * BigInt(threshold)) {
-    return (numerator > sum * BigInt(threshold) ? '>' : '<') + threshold + '%';
+// Keep comparisons exact, even when the displayed percentage rounds to the limit.
+function compare(text,base,threshold) {
+  const scale=Math.max(...[text,base].map(v=>(v.split('.')[1]||'').length));
+  function integer(v){
+    const [i,f='']=v.split('.');
+    return BigInt(i+f.padEnd(scale,'0'));
   }
-  if (rounded === zero && numerator !== zero) return '<0.0001%';
-  return decimal(rounded, 4) + '%';
+  const denominator=integer(base);
+  const delta=integer(text)-denominator;
+  const numerator=abs(delta)*100n;
+  const limit=denominator*BigInt(threshold);
+  const alert=numerator>limit;
+  let places=2;
+  let rounded=(numerator*ten(places)+denominator/2n)/denominator;
+  while(places<6 && ((rounded===zero && numerator!==zero) ||
+    (rounded===BigInt(threshold)*ten(places) && numerator!==limit))){
+    places++;
+    rounded=(numerator*ten(places)+denominator/2n)/denominator;
+  }
+  const sign=delta<zero?'-':delta>zero?'+':'';
+  let deviation=sign+decimal(rounded,places)+'%';
+  if(rounded===zero && numerator!==zero)deviation=sign+'<0.000001%';
+  if(rounded===BigInt(threshold)*ten(places)&&numerator!==limit)
+    deviation=(delta<zero?'低':'高')+(alert?'超':'不足')+threshold+'%';
+  return {alert,deviation};
 }
 
 function evaluate(symbol, sources, pending) {
-  const threshold = symbol === 'Cu' ? 3 : 5;
-  const values = roles.map((role, i) => {
-    const cell = sources[i] && sources[i].values[symbol];
-    const value = readValue(cell);
-    return {role, address:cell && cell.address || '', raw:cell && cell.raw != null ? String(cell.raw) : '',
-      text:value.text || '', unit:value.unit || cell && cell.unit || '', error:value.error || '', alert:false, deviation:''};
+  const threshold=['S','H2O','As','Se','Te'].includes(symbol)?null:symbol==='Cu'?3:5;
+  const rows=roles.map((role,i)=>{
+    const cell=sources[i]?.values[symbol];
+    const value=readValue(cell);
+    return {role,address:cell?.address||'',raw:String(cell?.raw??''),text:value.text||'',
+      unit:value.unit||cell?.unit||'',error:value.error||'',alert:false,deviation:''};
   });
-  const units = [...new Set(values.map(v=>v.unit).filter(Boolean))];
-  const entry = {symbol, name:names[symbol], threshold, values, unit:units.length === 1 ? units[0] : '',
-    average:'', max:'', alerts:[], status:'pending', reason:''};
-  if (['S','H2O','As','Se','Te'].includes(symbol)) {
-    entry.threshold=null;
-    entry.status='reference';
-    entry.reason='参考项，未设报警阈值';
-    return entry;
+  const [base,...values]=rows;
+  const reference=values.pop();
+  const unit=base.unit||values.find(v=>v.unit)?.unit||reference.unit;
+  const item={symbol,name:names[symbol],unit,threshold,base,values,reference,alerts:[],evaluated:0,incomplete:0};
+  if(!threshold)return item;
+  if(pending)item.reason=pending;
+  else if(base.error)item.reason='结算品位'+base.error;
+  else if(base.text==='0')item.reason='结算品位为 0，无法计算相对偏差';
+  for(const v of values){
+    if(!v.error&&!base.error&&base.unit!==v.unit)v.error='单位不一致';
+    if(item.reason||v.error){item.incomplete++;continue;}
+    Object.assign(v,compare(v.text,base.text,threshold));
+    if(v.alert)item.alerts.push(v.role);
+    item.evaluated++;
   }
-  if (pending) entry.reason = pending;
-  else if (units.length > 1) entry.reason = '四组单位不一致';
-  else if (values.some(v=>v.error)) entry.reason = values.filter(v=>v.error).map(v=>v.role+' '+v.error).join('、');
-  if (entry.reason) return entry;
-  const scale = Math.max(...values.map(v=>(v.text.split('.')[1] || '').length));
-  const integers = values.map(v=>{
-    const [integer, fraction=''] = v.text.split('.');
-    return BigInt(integer + fraction.padEnd(scale,'0'));
-  });
-  const sum = integers.reduce((a,b)=>a+b,zero);
-  entry.average = decimal(sum * BigInt(25), scale + 2);
-  if (sum === zero) {
-    entry.status = 'zero';
-    entry.reason = '四值均为 0，分母为 0，未计算偏差率';
-    return entry;
-  }
-  let max = zero;
-  integers.forEach((x,i)=>{
-    const numerator = abs(x * BigInt(4) - sum) * BigInt(100);
-    const item = values[i];
-    item.deviation = deviationLabel(numerator, sum, threshold);
-    item.alert = numerator > sum * BigInt(threshold);
-    if (item.alert) entry.alerts.push(item.role);
-    if (numerator > max) max = numerator;
-  });
-  entry.max = deviationLabel(max, sum, threshold);
-  entry.status = entry.alerts.length ? 'alert' : 'ok';
-  return entry;
+  return item;
 }
-module.exports = {roles, names, normalizeUnit, readValue, evaluate};
+module.exports={roles,tests,roleOf,names,normalizeUnit,readValue,evaluate};
 
 },
 "assay-grid":function(module,exports,require){
 // Offline reader for an upright, high-contrast spreadsheet screenshot. It requires
-// the repeating label pattern of all four sampling routes AND the unit headers.
+// repeating sample labels, a verified settlement label and unit headers.
 // Anything outside this narrow layout stays unclassified. No network or OCR service.
-const {roles}=require('./assay-math');
+
 function runs(start,end,hit){
   const spans=[];
   let left=-1;
@@ -2826,7 +2879,7 @@ function checkHead(cells){
 }
 
 function scan({data,width,height},file){
-  const invalid=()=>{throw Error('未能可靠识别。请用带完整表头、四路样别和单元格线的清晰对比表原图，或直接导入 Excel。');};
+  const invalid=()=>{throw Error('未能可靠识别。请用带完整表头、样别、结算行和单元格线的清晰对比表原图，或直接导入 Excel。');};
   if(!data||width<190||height<80||data.length!==4*width*height||width*height>6000000)invalid();
   const ink=(x,y)=>{
     const i=(y*width+x)*4;
@@ -2865,43 +2918,60 @@ function scan({data,width,height},file){
     }
     return result;
   }
-  // Match repeated glyphs across four complete row labels. A re-sample or a
-  // settlement line cannot substitute for the two-character 小样 label.
-  const blocks=[];
-  for(let p=r+1;p<ys.length-4;p++){
-    const a=word(p,4), b=word(p+1,4), d=word(p+2,4);
-    if(!a.length||!b.length||!d.length)continue;
-    if(a[0]!==b[0] || a[1]!==b[3] || a[2]!==d[0] || a[2]!==d[2] || a[3]!==d[3] || b[1]!==d[1])continue;
-    if(new Set([...a,...b,...d]).size!==6)continue;
-    for(let q=p+3;q<ys.length-1 && q<=p+4;q++){
-      if(q===p+4){
-        const extra=word(p+3,4);
-        if(extra[0]!==a[2] || extra[1]!==a[1] || extra[3]!==b[1])continue;
+  // 结 has an enclosed lower 口. 算 has three stacked spaces in 目 and a
+  // full-width lower bar. Do not silently use an arbitrary last row as 结算.
+  function settlement(row){
+    const parts=pieces(ink,cell(c,row));
+    if(parts.length!==2||!word(row,2).length)return false;
+    const [left,right]=parts;
+    const gaps=holes(right).filter(h=>h.top>=.25 && h.bottom<=.76);
+    return holes(left).some(h=>h.top>.5&&h.bottom>.8) && gaps.length===3 &&
+      right.pixels.some((line,i)=>i/right.h>.7&&line.split('1').length-1>=right.w*.85);
+  }
+  const matchesByRole=new Map();
+  const keep=(role,row)=>{
+    if(matchesByRole.has(role))invalid();
+    matchesByRole.set(role,row);
+  };
+  for(let i=r+1;i<ys.length-1;i++)if(settlement(i))keep('结算',i);
+  if(!matchesByRole.has('结算'))invalid();
+  // Match 外样内化 with 内取内化 by their repeated 内 and 化 characters.
+  // The optional 外取小样 is used only to identify glyphs, never as a baseline.
+  for(let p=r+1;p<ys.length-1;p++){
+    const a=word(p,4);
+    if(new Set(a).size!==4)continue;
+    for(const k of [p+1,p+2]){
+      const d=word(k,4);
+      if(a[2]!==d[0]||a[2]!==d[2]||a[3]!==d[3]||a.includes(d[1]))continue;
+      const b=k===p+2?word(p+1,4):null;
+      if(b&&(a[0]!==b[0]||a[1]!==b[3]||b[1]!==d[1]||new Set([...a,...b,...d]).size!==6))continue;
+      keep('外样内化',p);
+      if(b)keep('外取小样',p+1);
+      keep('内取内化',k);
+      for(let q=k+1;q<matchesByRole.get('结算');q++){
+        const full=word(q,4);
+        const small=full.length&&full[0]===d[0]&&full[1]===d[1]?full.slice(2):word(q,2);
+        if(small[1]===a[1]&&(!b||small[0]===b[2]))keep('内取小样',q);
       }
-      const small=word(q,2);
-      if(small[0]===b[2] && small[1]===a[1])blocks.push([p,p+1,p+2,q]);
     }
   }
-  if(blocks.length!==1)invalid();
-  for(const [slot,row] of blocks[0].entries()){
-    const length=slot===3?2:4;
-    const signature=word(row,length).join('|');
-    for(let i=r+1;i<ys.length-1;i++){
-      if(i!==row && word(i,length).join('|')===signature)invalid();
-    }
-  }
+  if(!matchesByRole.has('内取内化')||!matchesByRole.has('内取小样'))invalid();
   const symbols=['Cu','Au','Ag','Pd','Sn'];
-  const result=blocks[0].map((row,i)=>{
+  // A cropped right edge must not create a phantom nickel column.
+  if(c+7<xs.length){
+    const ni=pieces(ink,cell(c+6,r));
+    if(ni.length===3&&ni[2].signature===pieces(ink,cell(c+5,r))[2].signature&&
+       ni[0].pixels.every(line=>line[0]==='1'&&line.at(-1)==='1')&&ni[1].w<ni[0].w*.8)symbols.push('Ni');
+  }
+  return Array.from(matchesByRole,([role,row])=>{
     const values={};
     for(const [index,symbol] of symbols.entries()){
       const reading=readNumber(ink,cell(c+1+index,row));
-      values[symbol]={...reading,unit:index===0||index===4?'%':'g/t',address:'图中第 '+(row+1)+' 行'};
+      values[symbol]={...reading,unit:['Cu','Sn','Ni'].includes(symbol)?'%':'g/t',address:'图中第 '+(row+1)+' 行'};
     }
-    return {values,image:true,label:roles[i],role:roles[i],file,sheet:'图片',location:file,row:row+1,
+    return {values,image:true,label:role,role,file,sheet:'图片',location:file,row:row+1,
       strongId:false,batch:'',localKey:'picture'};
   });
-  if(result.some(row=>Object.values(row.values).slice(0,4).some(cell=>!cell.raw)))invalid();
-  return result;
 }
 module.exports={scan};
 
@@ -5797,7 +5867,7 @@ async function loadFile(file) {
   return [parseText(text,file.name)];
 }
 
-const titles={"home":"鑫浩泰采购计价台","settings":"计价设置","logic":"计算逻辑设置","quotes":"金属行情报表","compare":"计价单对比","assay":"化验报告复核","review":"导入核对","export":"导出试算"};
+const titles={"home":"鑫浩泰采购计价台","settings":"计价设置","logic":"计算逻辑设置","quotes":"金属行情报表","compare":"计价单对比","assay":"化验误差检查","review":"导入核对","export":"导出试算"};
 const factories={"home":()=>{let result;const Page=o=>{result=o;};
 const calculationRules = require("./calculation-rules");
 const historyStore = require("./history");
@@ -6636,6 +6706,26 @@ Page({
 return result;},
 "assay":()=>{let result;const Page=o=>{result=o;};
 const assay=require('./assay');
+const {roles,names,readValue}=require('./assay-math');
+const fields=['Cu','Au','Ag','Pd','Sn','Ni'].map(symbol=>({
+  symbol,label:names[symbol]+' '+(['Cu','Sn','Ni'].includes(symbol)?'%':'g/t'),
+  unit:['Cu','Sn','Ni'].includes(symbol)?'%':'g/t'
+}));
+function editRows(group,settlementOnly=false){
+  if(settlementOnly){
+    const cells=group.chosen[0].values;
+    const symbols=Object.keys(names).filter(key=>group.chosen.slice(0,-1).some(row=>row?.values[key]));
+    return [{role:'结算',cells:symbols.map(symbol=>{
+      const cell=cells[symbol],value=readValue(cell);
+      const unit=cell?.unit||group.chosen.slice(1,-1).find(row=>row?.values[symbol]?.unit)?.values[symbol]?.unit||fields.find(f=>f.symbol===symbol)?.unit;
+      return {symbol,label:names[symbol]+' '+(unit||''),unit,value:cell?.manual?cell.raw:value.text||'',error:value.error||''};
+    })}];
+  }
+  return group.chosen.map((row,i)=>({role:roles[i],cells:fields.map(f=>({
+    ...f,value:row?.values[f.symbol]?.raw??'',error:row?.values[f.symbol]?.error||''
+  }))}));
+}
+
 
 function chooseFiles(){
   return new Promise((resolve,reject)=>{
@@ -6668,6 +6758,31 @@ Page({
       const note=this.batches.length?' 仍显示上次报告。':'';
       if(!this.closed)this.setData({error:(error.message||'当前设备未能识别，请导入原表。')+note});
     }finally{if(!this.closed)this.setData({busy:false});}
+  },
+  manual(){
+    const rows=roles.map((role,i)=>({role,label:role,file:'手填',sheet:'手填',location:'手填',row:i+1,
+      batch:'手填品位',strongId:false,localKey:'manual',values:{}}));
+    this.accept(rows,[],false,0,'');
+    this.setData({editing:true});
+  },
+  toggleSources(){this.setData({sourcesOpen:!this.data.sourcesOpen});},
+  toggleEdit(){
+    const batch=this.batches[this.data.index];
+    this.setData({editing:true,editRows:editRows(batch,!!this.data.count&&!this.data.picture)});
+  },
+  updateGrade(e){
+    const {row,symbol}=e.currentTarget.dataset;
+    const batch=this.batches[this.data.index],source=batch.chosen[row];
+    const field=this.data.editRows[row]?.cells.find(f=>f.symbol===symbol);
+    if(!source||!field||!this.data.editing)return;
+    source.values[symbol]={unit:field.unit,raw:e.detail.value.trim(),address:'手填',manual:true};
+    batch.confirmed=false;
+    this.refresh(batch);
+  },
+  finishEdit(){
+    const batch=this.batches[this.data.index];
+    this.setData({editing:false});
+    this.refresh(batch);
   },
   preview(){
     if(this.data.picture)wx.previewImage({urls:[this.data.picture]});
@@ -6707,21 +6822,21 @@ Page({
     this.sources=combined;
     const index=append?batches.findIndex(group=>group.records.includes(rows[0])):0;
     this.setData({titles,notes:append?this.data.notes.concat(notes):notes,count:append?this.data.count+count:count,
-      picture,error:'',index,result:assay.summarize(batches[index])});
+      picture,error:'',index,editing:false,sourcesOpen:false,editRows:editRows(batches[index]),result:assay.summarize(batches[index])});
   },
   caption(result,index,group){
-    const status=result.reason?'待确认':(result.evaluated?'超限 '+result.alerts+' 组':'无可比偏差')+' · 待核 '+result.incomplete+' 项';
+    const status=result.reason?'待确认':(result.evaluated?'超限 '+result.alerts+' 项':'暂无可比数据')+' · 待核 '+result.incomplete+' 项';
     return (index+1)+' · '+result.title+' · '+status+' · '+group.records[0].file;
   },
   refresh(batch){
     const result=assay.summarize(batch);
     const titles=this.data.titles.slice();
     titles[this.data.index]=this.caption(result,this.data.index,batch);
-    this.setData({result,titles});
+    this.setData({result,titles,editRows:this.data.editing?editRows(batch,!!this.data.count&&!this.data.picture):this.data.editRows});
   },
   changeBatch(e){
     const index=Number(e.detail.value);
-    this.setData({index,result:assay.summarize(this.batches[index])});
+    this.setData({index,editing:false,sourcesOpen:false,result:assay.summarize(this.batches[index])});
     wx.pageScrollTo({scrollTop:0,duration:0});
   },
   select(e){
@@ -6737,7 +6852,7 @@ Page({
   },
   clear(){
     this.sources=[];this.batches=[];
-    this.setData({result:null,titles:[],notes:[],count:0,index:0,error:'',picture:''});
+    this.setData({result:null,editing:false,editRows:[],titles:[],notes:[],count:0,index:0,error:'',picture:''});
   }
 });
 
@@ -6955,9 +7070,9 @@ h("button",{"size":"mini","data-from":"current","bindtap":"openComparison","disa
 h("view",{"class":"file-links"},page,[h("button",{"size":"mini","bindtap":"details"},page,["查看复算过程"]),
 h("button",{"size":"mini","bindtap":"copySummary"},page,["复制结果"])])])]]:null,
 h("view",{"class":"card extra-tools"},page,[h("view",{"class":"tool-caption"},page,["对比工具"]),
-h("button",{"bindtap":"openAssay","aria-label":"四组化验对比"},page,[h("view",{"class":"entry-icon lab-icon"},page,[]),
-h("view",{},page,["四组化验对比",
-h("view",{},page,["核对四组品位的均值和偏差"])]),
+h("button",{"bindtap":"openAssay","aria-label":"化验误差检查"},page,[h("view",{"class":"entry-icon lab-icon"},page,[]),
+h("view",{},page,["化验误差检查",
+h("view",{},page,["对照结算品位，检查三组样品"])]),
 h("text",{},page,["›"])]),
 h("button",{"bindtap":"openComparison","aria-label":"计价单对比"},page,[h("view",{"class":"entry-icon compare-icon"},page,[]),
 h("view",{},page,["计价单对比",
@@ -7152,53 +7267,60 @@ each(get(v4,"values"),(v5,i5)=>h("view",{"class":"value"},page,[""+str(v5)+""]))
 "assay":(page)=>{
 const get=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
 const str=v=>v==null?"":String(v),each=(a,fn)=>Array.isArray(a)?a.map(fn):[];
-return h("fragment",{},page,[h("view",{"class":"page assay"},page,[h("view",{"class":"card"},page,[h("view",{"class":"title"},page,["化验报告试算"]),
-h("view",{"class":"muted"},page,["各样品可分别填写吨数，计算单价和整单应付。"]),
-h("button",{"class":"primary","bindtap":"album","disabled":get(page.data,"busy")},page,["导入化验报告照片"])]),
-h("view",{"class":"card import-card"},page,[h("view",{"class":"title"},page,["四组化验复核"]),
-h("view",{"class":"muted"},page,["同批、同金属取四组平均。铜偏差超过 3%，其余金属超过 5% 时，标红超限组。"]),
-h("button",{"class":"primary choose","bindtap":"choose","disabled":get(page.data,"busy"),"loading":get(page.data,"busy")},page,[""+str((get(page.data,"result")?"重新选择报告":"从本机选择报告"))+""]),
-h("view",{"class":"images"},page,[h("button",{"size":"mini","data-from":"chat","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["四组对比截图"]),
-h("button",{"size":"mini","data-from":"album","bindtap":"screenshot","disabled":get(page.data,"busy")},page,["四组对比原图"])]),
-h("view",{"class":"buttons"},page,[(get(page.data,"result") && (!get(page.data,"picture")))?h("button",{"size":"mini","data-append":"yes","bindtap":"choose","disabled":get(page.data,"busy")},page,["补充报告"]):null,
-h("button",{"size":"mini","bindtap":"toggleGuide"},page,[""+str((get(page.data,"guide")?"收起说明":"格式与算法"))+""]),
-get(page.data,"result")?h("button",{"size":"mini","bindtap":"clear","disabled":get(page.data,"busy")},page,["清空"]):null]),
-h("view",{"class":"muted"},page,["支持 .xlsx、.csv 和清晰的对比表截图。复核数据仅在本机本次页面中使用。"]),
-get(page.data,"guide")?h("view",{"class":"guide"},page,[h("view",{},page,["选择含批号、样别和金属单位的原始报告。可一次选择多份，明确批号一致时合并。短编号按文件和表区分开。"]),
-h("view",{},page,["读图仅限单批正向、网格清楚的原始截图，表头依次为 Cu %、Au g/t、Ag g/t、Pd g/t、Sn %。手写照片、扫描件和 PDF 请改用原 Excel。图片识别值需对照原件确认。"]),
-h("view",{},page,["四组为外样内化、外取小样、内取内化、小样。排除重取、结算和差异汇总行。来源不明确时，点对应样别选行。"]),
-h("view",{},page,["相对偏差 = |本组值 − 四组均值| ÷ |四组均值| × 100%。按原值比较，等于限值不报警。含量用原表单位，百分数按相对偏差复核。"]),
-h("view",{},page,["复核结果仅用于核查化验差异。计价仍由原计价单单独计算。"])]):null]),
+return h("fragment",{},page,[h("view",{"class":"page assay check-page"},page,[h("view",{"class":"card check-import"},page,[(!get(page.data,"result"))?[h("view",{"class":"title"},page,["导入化验对比表"]),
+h("view",{"class":"muted"},page,["用结算品位检查外样内化、内取内化和内取小样。外取小样仅供参考。"]),
+h("button",{"class":"primary","bindtap":"screenshot","disabled":get(page.data,"busy")},page,[""+str((get(page.data,"busy")?"正在读取…":"从相册导入对比表"))+""]),
+h("view",{"class":"images"},page,[h("button",{"size":"mini","bindtap":"choose","disabled":get(page.data,"busy")},page,["导入 Excel / CSV"]),
+h("button",{"size":"mini","bindtap":"manual","disabled":get(page.data,"busy")},page,["手动填写"])])]:[h("view",{"class":"sample-heading"},page,[h("view",{},page,[""+str((get(page.data,"picture")?"对比表截图":get(get(page.data,"result"),"title")))+""]),
+h("button",{"size":"mini","bindtap":"clear","disabled":get(page.data,"busy")},page,["重新导入"])]),
+(get(get(page.data,"titles"),"length") > 1)?h("picker",{"class":"batches","range":get(page.data,"titles"),"value":get(page.data,"index"),"bindchange":"changeBatch"},page,["切换批次　"+str(get(get(page.data,"titles"),get(page.data,"index")))+" ▾"]):null,
+get(page.data,"picture")?h("image",{"class":"preview","src":get(page.data,"picture"),"role":"button","aria-label":"放大原图","bindtap":"preview"},page,[]):null,
+h("view",{"class":"buttons"},page,[get(page.data,"picture")?h("button",{"size":"mini","bindtap":"preview"},page,["放大原图"]):null,
+((get(page.data,"picture") || (!get(page.data,"count"))) && (!get(page.data,"editing")))?h("button",{"size":"mini","bindtap":"toggleEdit"},page,["修改品位"]):null,
+((((!get(page.data,"picture")) && get(page.data,"count")) && get(get(page.data,"result"),"hasBase")) && (!get(page.data,"editing")))?h("button",{"size":"mini","bindtap":"toggleEdit"},page,["修改结算品位"]):null,
+(((!get(page.data,"picture")) && get(page.data,"count")) && (!get(page.data,"editing")))?h("button",{"size":"mini","data-append":"yes","bindtap":"choose","disabled":get(page.data,"busy")},page,["补充报告"]):null,
+(((!get(page.data,"picture")) && get(page.data,"count")) && (!get(page.data,"editing")))?h("button",{"size":"mini","bindtap":"toggleSources"},page,[""+str((get(page.data,"sourcesOpen")?"收起来源":"核对来源"))+""]):null])],
+h("view",{"class":"check-rules"},page,[h("text",{},page,["铜 ±3%　其他金属 ±5%"]),
+h("button",{"size":"mini","bindtap":"toggleGuide"},page,[""+str((get(page.data,"guide")?"收起":"检查规则"))+""])]),
+get(page.data,"guide")?h("view",{"class":"guide"},page,[h("view",{},page,["偏差率 =（样品品位 − 结算品位）÷ 结算品位 × 100%。正值偏高，负值偏低。按未舍入的绝对值判断，等于限值仍合格。"]),
+h("view",{},page,["「小样」按内取小样处理。结算行缺失、结算值为零、数据不全或单位不一致时，对应项目待核。外取小样不参与任何统计。"]),
+h("view",{},page,["截图请保留原始网格、样别、结算行及铜、金、银、钯、锡表头。镍需保留完整列。其他格式可导入 Excel 或 CSV，须标明样别和单位。"]),
+h("view",{},page,["文件只在本机处理。误差检查不会改动结算单或计价系数。"])]):null]),
 get(page.data,"error")?h("view",{"class":"error","role":"alert"},page,[""+str(get(page.data,"error"))+""]):null,
 each(get(page.data,"notes"),(v1,i1)=>h("view",{"class":"note"},page,[""+str(v1)+""])),
-get(page.data,"result")?[h("view",{"class":"card"},page,[get(page.data,"picture")?[h("image",{"mode":"widthFix","class":"preview","src":get(page.data,"picture"),"bindtap":"preview"},page,[]),
-h("view",{"class":"muted"},page,["点图放大核对。只识别铜、金、银、钯、锡，其他列请看原件。"+str((get(get(page.data,"result"),"confirmed")?"已确认本图读数。":"若有误，请改用原始表格。"))+""])]:null,
-h("view",{"class":"meta"},page,[""+str(get(page.data,"count"))+" 份文件　"+str(get(get(page.data,"titles"),"length"))+" 个批次"]),
-(get(get(page.data,"titles"),"length") > 1)?h("picker",{"class":"batches","range":get(page.data,"titles"),"value":get(page.data,"index"),"bindchange":"changeBatch"},page,["切换批次　"+str(get(get(page.data,"titles"),get(page.data,"index")))+" ▾"]):h("view",{"class":"batch-name"},page,[""+str(get(get(page.data,"result"),"title"))+""]),
-(!get(get(page.data,"result"),"reason"))?h("view",{"class":"status"},page,[""+str((get(get(page.data,"result"),"evaluated")?(("超限 " + get(get(page.data,"result"),"alerts")) + " 组"):"暂无可比偏差"))+"　·　待核 "+str(get(get(page.data,"result"),"incomplete"))+" 项"]):null,
-get(get(page.data,"result"),"reason")?h("view",{"class":"note"},page,[""+str(get(get(page.data,"result"),"reason"))+""]):null,
-each(get(get(page.data,"result"),"slots"),(v2,i2)=>h("view",{"class":"slot"},page,[h("view",{},page,[h("text",{},page,[""+str(get(v2,"role"))+""]),
+get(page.data,"result")?[((((!get(page.data,"editing")) && (!get(page.data,"picture"))) && get(page.data,"count")) && (get(page.data,"sourcesOpen") || get(get(page.data,"result"),"needsSelection")))?h("view",{"class":"card"},page,[each(get(get(page.data,"result"),"slots"),(v2,i2)=>h("view",{"class":"slot"},page,[h("view",{},page,[h("text",{},page,[""+str(get(v2,"role"))+""+str(((get(v2,"role") === "外取小样")?" · 仅参考":""))+""]),
 ((get(get(v2,"options"),"length") > 1) && ((get(v2,"multiple") || (!get(v2,"selected"))) || (get(v2,"label") !== get(v2,"role"))))?h("picker",{"range":get(v2,"options"),"value":get(v2,"index"),"data-index":i2,"bindchange":"select"},page,[""+str((get(v2,"selected")?"更换来源":"选择来源"))+" ▾"]):null]),
-h("view",{"class":"source"},page,[(get(v2,"selected") && (get(v2,"label") !== get(v2,"role")))?h("text",{},page,["已选 "+str(get(v2,"label"))+" · "]):null,
-""+str((get(v2,"selected")?get(v2,"trace"):get(v2,"reason")))+""])]))]),
-each(get(get(page.data,"result"),"items"),(v3,i3)=>h("view",{"class":"card metal"},page,[h("view",{"class":"metal-head"},page,[h("text",{},page,[""+str(get(v3,"name"))+" "+str(get(v3,"symbol"))+"　"+str(get(v3,"unit"))+""]),
-h("text",{"class":"limit"},page,[""+str((get(v3,"threshold")?(("限值 " + get(v3,"threshold")) + "%"):"仅参考"))+""])]),
-get(v3,"average")?h("view",{"class":"stats"},page,[h("view",{},page,["四组均值",
-h("text",{},page,[""+str(get(v3,"average"))+""])]),
-get(v3,"max")?h("view",{},page,["最大偏差",
-h("text",{},page,[""+str(get(v3,"max"))+""])]):null]):null,
-get(v3,"reason")?h("view",{"class":"note"},page,[""+str(((get(v3,"status") === "pending")?"待确认 · ":""))+""+str(get(v3,"reason"))+""]):null,
-h("view",{"class":"readings row-head"},page,[h("text",{},page,["样别 / 位置"]),
+h("view",{"class":"source"},page,[""+str((get(v2,"selected")?((get(v2,"label") + " · ") + get(v2,"trace")):get(v2,"reason")))+""])]))]):null,
+get(page.data,"editing")?[h("view",{"class":"card"},page,[h("view",{"class":"muted"},page,["按原表单位输入品位，未报告的金属留空。"]),
+each(get(page.data,"editRows"),(v3,i3)=>h("view",{"class":"check-edit"},page,[h("view",{"class":"sample-heading"},page,[""+str(get(v3,"role"))+""+str(((i3 === 4)?" · 仅参考":""))+""]),
+h("view",{"class":"assay-inputs"},page,[each(get(v3,"cells"),(v4,i4)=>h("label",{},page,[h("text",{},page,[""+str(get(v4,"label"))+""]),
+h("input",{"type":"digit","maxlength":"36","placeholder":(get(v4,"error")?"待核":"—"),"aria-label":((get(v3,"role") + " ") + get(v4,"label")),"value":get(v4,"value"),"data-row":i3,"data-symbol":get(v4,"symbol"),"bindinput":"updateGrade"},page,[])]))])])),
+h("button",{"class":"primary","bindtap":"finishEdit"},page,[""+str((get(page.data,"picture")?"完成修改":"检查误差"))+""])])]:[(!get(get(page.data,"result"),"reason"))?h("view",{"class":"card check-summary"},page,[h("view",{"class":"sample-heading "+str((get(get(page.data,"result"),"alerts")?"over":""))+""},page,[""+str((get(get(page.data,"result"),"alerts")?"发现超限项":(get(get(page.data,"result"),"incomplete")?"有数据待核":"全部在限值内")))+""]),
+h("view",{"class":"check-count","role":"status"},page,[h("text",{},page,["正常 "+str(get(get(page.data,"result"),"normal"))+" 项"]),
+h("text",{"class":(get(get(page.data,"result"),"alerts")?"over":"")},page,["超限 "+str(get(get(page.data,"result"),"alerts"))+" 项"]),
+h("text",{},page,["待核 "+str(get(get(page.data,"result"),"incomplete"))+" 项"])]),
+each(get(get(page.data,"result"),"bySample"),(v5,i5)=>h("view",{"class":"check-sample"},page,[h("text",{},page,[""+str(get(v5,"role"))+""]),
+h("view",{},page,[get(v5,"alerts")?h("view",{"class":"over"},page,[""+str(get(v5,"alerts"))+""]):(!get(v5,"missing"))?h("view",{},page,["正常"]):null,
+get(v5,"missing")?h("view",{"class":"check-missing"},page,[""+str(get(v5,"missing"))+"待核"]):null])]))]):h("view",{"class":"card"},page,[h("view",{},page,[""+str(get(get(page.data,"result"),"reason"))+""]),
+(get(get(page.data,"result"),"confirm") && get(get(page.data,"result"),"canConfirm"))?h("button",{"class":"primary","bindtap":"confirm","disabled":get(page.data,"busy")},page,["已核对原值，检查误差"]):null]),
+each(get(get(page.data,"result"),"items"),(v6,i6)=>h("view",{"class":"card metal"},page,[h("view",{"class":"metal-head"},page,[h("text",{},page,[""+str(get(v6,"name"))+" "+str(get(v6,"symbol"))+"　"+str(get(v6,"unit"))+""]),
+h("text",{"class":"limit"},page,[""+str((get(v6,"threshold")?(("限值 ±" + get(v6,"threshold")) + "%"):"仅参考"))+""])]),
+h("view",{"class":"check-base"},page,[h("text",{},page,["结算品位"]),
+h("text",{},page,[""+str(((get(get(v6,"base"),"text") || get(get(v6,"base"),"raw")) || "—"))+""])]),
+((get(v6,"reason") && (!get(get(page.data,"result"),"reason"))) && get(v6,"threshold"))?h("view",{"class":"note"},page,[""+str(get(v6,"reason"))+""]):null,
+h("view",{"class":"readings row-head"},page,[h("text",{},page,["样别"]),
 h("text",{"class":"reading-number"},page,["报告值"]),
-h("text",{"class":"reading-number"},page,["相对偏差"])]),
-each(get(v3,"values"),(v4,i4)=>h("view",{"class":"readings "+str((get(v4,"alert")?"alert-row":""))+""},page,[h("view",{},page,[""+str(get(v4,"role"))+"",
-h("view",{"class":"coord"},page,[""+str(get(v4,"address"))+""])]),
-h("view",{"class":"reading-number"},page,[""+str(((get(v4,"text") || get(v4,"raw")) || "—"))+"",
-(get(v4,"unit") && (!get(v3,"unit")))?h("text",{},page,[" "+str(get(v4,"unit"))+""]):null,
-get(v4,"error")?h("view",{"class":"coord"},page,[""+str(get(v4,"error"))+""]):null]),
-h("view",{"class":"reading-number"},page,[""+str((get(v4,"deviation") || "—"))+"",
-get(v4,"alert")?h("view",{},page,["超限"]):null])]))])),
-(get(get(page.data,"result"),"confirm") && get(get(page.data,"result"),"canConfirm"))?h("button",{"class":"primary","bindtap":"confirm","disabled":get(page.data,"busy")},page,["已核对同批、样别和原值，计算偏差"]):null]:null])])
+h("text",{"class":"reading-number"},page,["偏差率"])]),
+each(get(v6,"values"),(v7,i7)=>h("view",{"class":"readings "+str((get(v7,"alert")?"alert-row":""))+""},page,[h("view",{},page,[""+str(get(v7,"role"))+""]),
+h("view",{"class":"reading-number"},page,[""+str(((get(v7,"text") || get(v7,"raw")) || "—"))+"",
+(get(v7,"unit") && (get(v7,"unit") !== get(v6,"unit")))?h("text",{},page,[" "+str(get(v7,"unit"))+""]):null,
+(get(v7,"error") && (get(v7,"error") !== "缺项"))?h("view",{"class":"coord"},page,[""+str(get(v7,"error"))+""]):null]),
+h("view",{"class":"reading-number"},page,[""+str((get(v7,"deviation") || ((get(get(page.data,"result"),"reason") || (!get(v6,"threshold")))?"—":"待核")))+"",
+get(v7,"alert")?h("view",{"class":"coord"},page,["超限"]):null])])),
+get(get(page.data,"result"),"reference")?h("view",{"class":"readings check-ref"},page,[h("text",{},page,["外取小样"]),
+h("text",{"class":"reading-number"},page,[""+str(((get(get(v6,"reference"),"text") || get(get(v6,"reference"),"raw")) || "—"))+""+str(((get(get(v6,"reference"),"unit") && (get(get(v6,"reference"),"unit") !== get(v6,"unit")))?(" " + get(get(v6,"reference"),"unit")):""))+""]),
+h("text",{"class":"reading-number"},page,["仅参考"])]):null]))]]:(!get(page.data,"busy"))?h("view",{"class":"check-other"},page,[h("text",{},page,["只想计算结算金额？"]),
+h("button",{"size":"mini","bindtap":"album"},page,["导入化验报告试算"])]):null])])
 },
 "review":(page)=>{
 const get=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
@@ -7575,7 +7697,7 @@ const installFileHandlers = (() => {
       };
     }
     if (id === 'assay') {
-      for (const method of ['choose','screenshot','clear']) {
+      for (const method of ['choose','screenshot','manual','clear']) {
         const handler = page[method];
         page[method] = async function(...args) {
           try { return await handler.apply(this,args); }
