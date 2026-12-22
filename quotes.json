@@ -1,16 +1,16 @@
 {
   "day": "2026-12-22",
   "month": "2701",
-  "fetched": 1797924881663,
+  "fetched": 1797952789462,
   "quotes": {
     "auPrice": {
       "key": "auPrice",
       "code": "Au99.99",
       "unit": "元/克",
-      "price": "778.49",
+      "price": "776.21",
       "time": "2026-12-22",
       "at": null,
-      "fetched": 1797924881663,
+      "fetched": 1797952789462,
       "provider": "sge",
       "name": "上金所 · 延时价",
       "stale": false
@@ -19,12 +19,12 @@
       "key": "agPrice",
       "code": "AG2701",
       "unit": "元/千克",
-      "price": "9877",
-      "time": "2026-12-22 15:00:00",
-      "at": 1797922800000,
-      "fetched": 1797924881663,
-      "provider": "shfe",
-      "name": "上期所 · 延时价",
+      "price": "9872",
+      "time": "2026-12-22 23:15:00",
+      "at": 1797952500000,
+      "fetched": 1797952789462,
+      "provider": "sina",
+      "name": "新浪财经 · 5分钟收盘价",
       "stale": false
     },
     "pdPrice": {
@@ -34,7 +34,7 @@
       "price": "218.25",
       "time": "2026-12-22 15:00:00",
       "at": 1797922800000,
-      "fetched": 1797924881663,
+      "fetched": 1797952789462,
       "provider": "sina",
       "name": "新浪财经 · 5分钟收盘价",
       "stale": false
@@ -43,18 +43,18 @@
       "key": "cuPrice",
       "code": "CU2701",
       "unit": "元/吨",
-      "price": "93700",
-      "time": "2026-12-22 15:00:00",
-      "at": 1797922800000,
-      "fetched": 1797924881663,
-      "provider": "shfe",
-      "name": "上期所 · 延时价",
+      "price": "93890",
+      "time": "2026-12-22 23:15:00",
+      "at": 1797952500000,
+      "fetched": 1797952789462,
+      "provider": "sina",
+      "name": "新浪财经 · 5分钟收盘价",
       "stale": false
     }
   },
   "missing": {},
   "failures": [],
-  "checked": "2026-12-22 15:34:41",
+  "checked": "2026-12-22 23:19:49",
   "schedule": "北京时间每日 09:15–16:45，每半小时计划采集。延时行情仅供参考。",
   "status": "本日有效报价 4 项"
 }
