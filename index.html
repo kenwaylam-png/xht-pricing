@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#135345"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HCuEcHA9QEDskQ7MCks405ApVSoW4Bo8pYx6/y3NV/E='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-i/aOQF678DuJkyg85tWDpqR0JGH6ARcVkfcN51DsD2U='; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob: data:; form-action 'none'; base-uri 'none'">
 <title>鑫浩泰采购计价台</title><style>
 :root {
   --rpx: min(calc(100vw / 750), .58px);
@@ -1427,6 +1427,7 @@ var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
     // 基础扣费和倍率只取原文明确写出的参数，不从最终调整额反推。
     if (has(presence.cuBase)) values.cuBase = presence.cuBase;
     if (has(presence.auFactor)) values.auFactor = presence.auFactor;
+    if (has(presence.agFactor)) values.agFactor = presence.agFactor;
     values.agDiscount = data.silverRate;
     const bonus = !sn.skip && sn.price > BigInt("0");
     values.snMode = data.combined ? (bonus ? "并入铜并补价" : "并入铜") : (bonus ? "单独补价" : "不计价");
@@ -6454,6 +6455,14 @@ Page({
     this.draft = Object.assign({},this.home.rules);
     this.sheet = this.home.sheets[this.home.data.sheetIndex || 0];
     this.setData({sourceName:this.settings.data.sourceName || "", warning:this.home.data.logicWarning || ""});
+    this.original = {};
+    if (this.sheet) {
+      try {
+        this.original = require("./engine").originalSettings(this.sheet, {...this.draft, ...this.settings.draft});
+      } catch {
+        this.original = null;
+      }
+    }
     this.render();
   },
   render() {
@@ -6462,9 +6471,9 @@ Page({
       choices:logic.choices[section.mode] || [],
       index:this.draft[section.mode] || 0,
       fields:section.keys.map(key=>({
-        key, label:logic.labels[key], value:this.draft[key] || "",
+        key, label:logic.labels[key], value:this.draft[key] ?? "",
         shortcuts:logic.shortcuts[key] || [],
-        fallback:logic.defaults[key] || (key === "snMiddlePrice" || (key === "snPrice" && !this.draft.tin) ? "不另补" : "沿用原单")
+        fallback:this.placeholder(key)
       }))
     }));
     this.setData({sections});
@@ -6474,8 +6483,7 @@ Page({
     const {mode,index} = e.currentTarget.dataset;
     const selected = Number(e.detail.value);
     this.draft[mode] = selected;
-    this.setData({["sections["+index+"].index"]:selected});
-    this.preview();
+    this.render();
   },
   edit(e) {
     const {key,group,field} = e.currentTarget.dataset;
@@ -6489,9 +6497,12 @@ Page({
     const {key,group,field,value} = e.currentTarget.dataset;
     this.edit({currentTarget:{dataset:{key,group,field}},detail:{value:String(value)}});
   },
-  useOriginal() {
-    this.draft = {...logic.original};
-    this.render();
+  placeholder(key) {
+    if (key === "snMiddlePrice" || (key === "snPrice" && !this.draft.tin)) return "不另补";
+    const raw = this.original?.[key];
+    if (raw != null && raw !== "") return String(raw) + (key.endsWith("Rate") || key === "agDiscount" ? "%" : "");
+    if (!this.original && (!Object.hasOwn(logic.defaults,key) || ["cuBase","auFactor","agFactor"].includes(key))) return "待核对";
+    return logic.defaults[key] ?? (this.sheet ? "原单未填" : "请先选单");
   },
   preview() {
     try {
@@ -7185,11 +7196,10 @@ h("text",{},page,["元/吨 · "+str(get(get(get(page.data,"preview"),"copper"),"
 get(get(page.data,"preview"),"pendingPd")?h("view",{"class":"sum"},page,["待填钯加工费"]):h("view",{"class":"sum"},page,["试算应付 "+str(get(get(page.data,"preview"),"pay"))+" 元"]),
 (get(get(page.data,"preview"),"originalPay") && (!get(get(page.data,"preview"),"pendingPd")))?h("view",{"class":"compare"},page,["原单 "+str(get(get(page.data,"preview"),"originalPay"))+" 元 · 差额 "+str(get(get(page.data,"preview"),"difference"))+" 元"]):null]:(!get(page.data,"error"))?h("view",{"class":"expression"},page,["选单后可在这里查看联动金额。"]):null,
 get(page.data,"error")?h("view",{"class":"expression"},page,[""+str(get(page.data,"error"))+""]):null]),
-h("view",{"class":"quick"},page,[h("button",{"size":"mini","bindtap":"useOriginal"},page,["载入原单规则"]),
-h("button",{"size":"mini","bindtap":"reset"},page,["载入公司默认规则"])]),
+h("view",{"class":"quick"},page,[h("button",{"size":"mini","bindtap":"reset"},page,["默认设置"])]),
 get(page.data,"preview")?h("view",{"class":"card detail"},page,[each(get(get(page.data,"preview"),"breakdown"),(v1,i1)=>h("view",{},page,[""+str(v1)+""]))]):null,
 get(page.data,"warning")?h("view",{"class":"error"},page,[""+str(get(page.data,"warning"))+""]):null,
-h("view",{"class":"muted intro"},page,["本机所有单据共用。留空按原单或灰字规则计算，填 0 按零计算。方案和本次手填值优先。预览含本次草稿，手填值需返回计价设置后另行应用。"]),
+h("view",{"class":"muted intro"},page,["本机所有单据共用。灰字显示原单数值或默认规则，留空沿用，填 0 按零计算。方案和本次手填值优先。预览含本次草稿，手填值需返回计价设置后另行应用。"]),
 each(get(page.data,"sections"),(v2,i2)=>h("view",{"class":"card"},page,[h("view",{"class":"title"},page,[""+str(get(v2,"title"))+""]),
 get(v2,"formula")?h("view",{"class":"formula"},page,[""+str(get(v2,"formula"))+""]):null,
 get(v2,"mode")?h("picker",{"range":get(v2,"choices"),"value":get(v2,"index"),"data-mode":get(v2,"mode"),"data-index":i2,"bindchange":"choose"},page,[h("view",{"class":"mode"},page,[h("text",{},page,[""+str(get(get(v2,"choices"),get(v2,"index")))+""]),
@@ -7209,8 +7219,7 @@ h("view",{"class":"field"},page,[h("text",{},page,["应付金额"]),
 ""+str(get(get(page.data,"preview"),"pay"))+" 元"])]):null,
 h("view",{"class":"actions"},page,[(get(page.data,"error") || get(page.data,"preview"))?h("view",{"class":"live"},page,[get(page.data,"error")?h("text",{"class":"invalid"},page,[""+str(get(page.data,"error"))+""]):get(page.data,"preview")?[h("text",{},page,["铜调整 "+str(get(get(get(page.data,"preview"),"copper"),"value"))+" 元/吨"]),
 get(get(page.data,"preview"),"pendingPd")?h("text",{},page,["待填钯加工费"]):h("text",{},page,["应付 "+str(get(get(page.data,"preview"),"pay"))+" 元"])]:null]):null,
-h("view",{"class":"buttons"},page,[h("button",{"bindtap":"reset"},page,["恢复默认"]),
-h("button",{"class":"primary","bindtap":"save","disabled":(!(!get(page.data,"error")))},page,["保存并应用"])])])])])
+h("view",{"class":"buttons"},page,[h("button",{"class":"primary","bindtap":"save","disabled":(!(!get(page.data,"error")))},page,["保存并应用"])])])])])
 },
 "quotes":(page)=>{
 const get=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
@@ -7901,6 +7910,7 @@ function adapt(page){
     };
   }
 }
+
 
 boot();
 })();</script></body></html>
