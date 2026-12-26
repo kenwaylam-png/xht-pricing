@@ -1,7 +1,7 @@
 {
   "day": "2026-12-26",
   "month": "2701",
-  "fetched": 1798269427483,
+  "fetched": 1798295269850,
   "quotes": {
     "auPrice": {
       "key": "auPrice",
@@ -13,7 +13,7 @@
       "fetched": 1798269427483,
       "provider": "sge",
       "name": "上金所 · 延时价",
-      "stale": false
+      "stale": true
     },
     "agPrice": {
       "key": "agPrice",
@@ -22,7 +22,7 @@
       "price": "10271",
       "time": "2026-12-26 02:30:00",
       "at": 1798223400000,
-      "fetched": 1798269427483,
+      "fetched": 1798295269850,
       "provider": "shfe",
       "name": "上期所 · 延时价",
       "stale": false
@@ -34,7 +34,7 @@
       "price": "226",
       "time": "2026-12-25 15:00:00",
       "at": 1798182000000,
-      "fetched": 1798269427483,
+      "fetched": 1798295269850,
       "provider": "sina",
       "name": "新浪财经 · 5分钟收盘价",
       "stale": true
@@ -46,17 +46,20 @@
       "price": "96760",
       "time": "2026-12-26 01:00:00",
       "at": 1798218000000,
-      "fetched": 1798269427483,
+      "fetched": 1798295269850,
       "provider": "shfe",
       "name": "上期所 · 延时价",
       "stale": false
     }
   },
   "missing": {
+    "auPrice": "上金所 · 暂未取得报价",
     "pdPrice": "暂无本日有效行情"
   },
-  "failures": [],
-  "checked": "2026-12-26 15:17:07",
+  "failures": [
+    "上金所 · 暂未取得报价"
+  ],
+  "checked": "2026-12-26 22:27:49",
   "schedule": "北京时间每日 09:15–16:45，每半小时计划采集。延时行情仅供参考。",
-  "status": "本日有效报价 3 项"
+  "status": "本日有效报价 2 项，上金所 · 暂未取得报价"
 }
