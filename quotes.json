@@ -1,16 +1,16 @@
 {
-  "day": "2026-12-29",
+  "day": "2026-12-30",
   "month": "2701",
-  "fetched": 1798532514857,
+  "fetched": 1798562926135,
   "quotes": {
     "auPrice": {
       "key": "auPrice",
       "code": "Au99.99",
       "unit": "元/克",
-      "price": "778.9",
-      "time": "2026-12-29",
+      "price": "766.0",
+      "time": "2026-12-30",
       "at": null,
-      "fetched": 1798532514857,
+      "fetched": 1798562926135,
       "provider": "sge",
       "name": "上金所 · 延时价",
       "stale": false
@@ -19,12 +19,12 @@
       "key": "agPrice",
       "code": "AG2701",
       "unit": "元/千克",
-      "price": "10080",
-      "time": "2026-12-29 15:13:28",
-      "at": 1798528408000,
-      "fetched": 1798532514857,
-      "provider": "shfe",
-      "name": "上期所 · 延时价",
+      "price": "9847",
+      "time": "2026-12-30 00:45:00",
+      "at": 1798562700000,
+      "fetched": 1798562926135,
+      "provider": "sina",
+      "name": "新浪财经 · 5分钟收盘价",
       "stale": false
     },
     "pdPrice": {
@@ -34,27 +34,29 @@
       "price": "227.6",
       "time": "2026-12-29 15:00:00",
       "at": 1798527600000,
-      "fetched": 1798532514857,
+      "fetched": 1798562926135,
       "provider": "sina",
       "name": "新浪财经 · 5分钟收盘价",
-      "stale": false
+      "stale": true
     },
     "cuPrice": {
       "key": "cuPrice",
       "code": "CU2701",
       "unit": "元/吨",
-      "price": "95500",
-      "time": "2026-12-29 15:13:31",
-      "at": 1798528411000,
-      "fetched": 1798532514857,
-      "provider": "shfe",
-      "name": "上期所 · 延时价",
+      "price": "95380",
+      "time": "2026-12-30 00:45:00",
+      "at": 1798562700000,
+      "fetched": 1798562926135,
+      "provider": "sina",
+      "name": "新浪财经 · 5分钟收盘价",
       "stale": false
     }
   },
-  "missing": {},
+  "missing": {
+    "pdPrice": "暂无本日有效行情"
+  },
   "failures": [],
-  "checked": "2026-12-29 16:21:54",
+  "checked": "2026-12-30 00:48:46",
   "schedule": "北京时间每日 09:15–16:45，每半小时计划采集。延时行情仅供参考。",
-  "status": "本日有效报价 4 项"
+  "status": "本日有效报价 3 项"
 }
